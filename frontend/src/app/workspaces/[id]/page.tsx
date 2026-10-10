@@ -629,6 +629,8 @@ export default function WorkspaceChatPage({
     selectedDocIds.length ===
       documents.length;
 
+  const selectedFileLabel = selectedDocIds.length === 1 ? "file" : "files";
+
   /* =======================================================
      LOADING STATE
   ======================================================= */
@@ -648,7 +650,7 @@ export default function WorkspaceChatPage({
   ======================================================= */
 
   return (
-    <main className="flex h-screen bg-appDark text-appText overflow-hidden relative">
+    <main className="workspace-page flex h-screen bg-appDark text-appText overflow-hidden relative">
 
       {/* ===================================================
           MOBILE SIDEBAR OVERLAY
@@ -668,7 +670,7 @@ export default function WorkspaceChatPage({
       =================================================== */}
 
       <aside
-        className={`fixed md:static inset-y-0 left-0 z-40 w-80 bg-appGray border-r border-slate-800 flex flex-col justify-between transform transition-transform duration-300 ${
+        className={`workspace-sidebar fixed md:static inset-y-0 left-0 z-40 w-80 bg-appGray border-r border-slate-800 flex flex-col justify-between transform transition-transform duration-300 ${
           mobileSidebarOpen
             ? "translate-x-0"
             : "-translate-x-full md:translate-x-0"
@@ -763,7 +765,7 @@ export default function WorkspaceChatPage({
             DOCUMENT SELECTION
         ================================================= */}
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-2">
+        <div className="workspace-documents flex-1 overflow-y-auto p-4 space-y-2">
 
           <div className="flex justify-between items-center text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
 
@@ -832,7 +834,7 @@ export default function WorkspaceChatPage({
                         document.id
                       )
                     }
-                    className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition select-none ${
+                    className={`workspace-doc-card flex items-center justify-between p-3 rounded-xl border cursor-pointer transition select-none ${
                       isSelected
                         ? "bg-slate-800/90 border-brandBlue/60 text-slate-100 shadow-xs"
                         : "bg-slate-900/40 border-slate-800 text-slate-400 hover:border-slate-700"
@@ -855,7 +857,7 @@ export default function WorkspaceChatPage({
 
                       <FileText
                         size={16}
-                        className="text-aiPurple shrink-0"
+                        className="workspace-file-icon shrink-0"
                       />
 
                       <span
@@ -934,13 +936,13 @@ export default function WorkspaceChatPage({
           MAIN CHAT
       =================================================== */}
 
-      <section className="flex-1 flex flex-col h-full bg-appDark relative min-w-0">
+      <section className="workspace-main flex-1 flex flex-col h-full bg-appDark relative min-w-0">
 
         {/* =================================================
             TOP BAR
         ================================================= */}
 
-        <header className="h-16 border-b border-slate-800 flex items-center px-4 md:px-6 justify-between bg-appDark/80 backdrop-blur-xs shrink-0">
+        <header className="workspace-header h-16 border-b border-slate-800 flex items-center px-4 md:px-6 justify-between bg-appDark/80 backdrop-blur-xs shrink-0">
 
           <div className="flex items-center gap-3 min-w-0">
 
@@ -963,9 +965,7 @@ export default function WorkspaceChatPage({
               </h1>
 
               <span className="text-[11px] text-slate-500">
-                {selectedDocIds.length}{" "}
-                of {documents.length}{" "}
-                files in RAG context
+                Conversation based on {selectedDocIds.length} selected {selectedFileLabel}
               </span>
 
             </div>
@@ -993,7 +993,7 @@ export default function WorkspaceChatPage({
             MESSAGE FEED
         ================================================= */}
 
-        <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
+        <div className="workspace-feed flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
 
           {messages.map(
             (message, index) => {
@@ -1004,7 +1004,7 @@ export default function WorkspaceChatPage({
               return (
                 <div
                   key={`${message.role}-${index}`}
-                  className={`flex items-start gap-3 max-w-4xl ${
+                  className={`workspace-message flex items-start gap-3 max-w-4xl ${
                     isUser
                       ? "ml-auto flex-row-reverse"
                       : ""
@@ -1019,7 +1019,7 @@ export default function WorkspaceChatPage({
                     className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 shadow-sm ${
                       isUser
                         ? "bg-brandBlue text-white"
-                        : "bg-aiPurple text-white"
+                        : "workspace-ai-avatar text-white"
                     }`}
                   >
                     {isUser ? (
@@ -1034,7 +1034,7 @@ export default function WorkspaceChatPage({
                   ---------------------------------------- */}
 
                   <div
-                    className={`p-4 rounded-2xl text-sm leading-relaxed shadow-md min-w-0 max-w-full ${
+                    className={`workspace-bubble p-4 rounded-2xl text-sm leading-relaxed shadow-md min-w-0 max-w-full ${
                       isUser
                         ? "bg-brandBlue text-white rounded-tr-none"
                         : "bg-appGray border border-slate-700/60 text-slate-200 rounded-tl-none"
@@ -1090,9 +1090,9 @@ export default function WorkspaceChatPage({
 
           {isTyping && (
 
-            <div className="flex items-start gap-3 max-w-3xl">
+            <div className="workspace-typing flex items-start gap-3 max-w-3xl">
 
-              <div className="w-8 h-8 rounded-full bg-aiPurple text-white flex items-center justify-center shrink-0">
+              <div className="workspace-ai-avatar w-8 h-8 rounded-full text-white flex items-center justify-center shrink-0">
                 <Bot size={16} />
               </div>
 
@@ -1113,16 +1113,16 @@ export default function WorkspaceChatPage({
             INPUT AREA
         ================================================= */}
 
-        <div className="p-4 md:p-6 border-t border-slate-800 bg-appDark shrink-0">
+        <div className="workspace-composer p-4 md:p-6 border-t border-slate-800 bg-appDark shrink-0">
 
           {/* -----------------------------------------------
               MODEL SELECTION
           ------------------------------------------------ */}
 
-          <div className="flex items-center gap-2 mb-3 max-w-4xl mx-auto md:px-0">
+          <div className="workspace-mode flex items-center gap-2 mb-3 max-w-4xl mx-auto md:px-0">
 
             <span className="text-xs text-slate-500 uppercase tracking-wider font-semibold">
-              AI Mode:
+              Answer style:
             </span>
 
             <div className="flex bg-slate-900 border border-slate-700 rounded-lg p-1">
@@ -1132,13 +1132,15 @@ export default function WorkspaceChatPage({
                 onClick={() =>
                   setMode("fast")
                 }
+                aria-pressed={mode === "fast"}
+                title="A quicker, concise answer"
                 className={`px-3 py-1 text-xs rounded-md transition-colors cursor-pointer ${
                   mode === "fast"
                     ? "bg-brandBlue text-white"
                     : "text-slate-400 hover:text-slate-200"
                 }`}
               >
-                Fast (Flash)
+                Quick
               </button>
 
               <button
@@ -1146,13 +1148,15 @@ export default function WorkspaceChatPage({
                 onClick={() =>
                   setMode("power")
                 }
+                aria-pressed={mode === "power"}
+                title="A more detailed explanation"
                 className={`px-3 py-1 text-xs rounded-md transition-colors cursor-pointer ${
                   mode === "power"
-                    ? "bg-aiPurple text-white"
+                    ? "workspace-ai-avatar text-white"
                     : "text-slate-400 hover:text-slate-200"
                 }`}
               >
-                Power (Pro)
+                Deep dive
               </button>
 
             </div>
@@ -1200,7 +1204,7 @@ export default function WorkspaceChatPage({
                 selectedDocIds.length ===
                   0
               }
-              className="absolute right-2 w-10 h-10 rounded-full bg-aiPurple flex items-center justify-center text-white hover:bg-aiPurple/80 transition shadow-md disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className="workspace-send-button absolute right-2 w-10 h-10 rounded-full flex items-center justify-center text-white transition shadow-md disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               aria-label="Send message"
             >
               <Send

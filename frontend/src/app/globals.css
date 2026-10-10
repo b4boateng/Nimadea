@@ -690,3 +690,203 @@
   font-size: 1.05rem;
   font-weight: 800;
 }
+
+.workspace-page {
+  background-image: radial-gradient(circle at 72% 0%, rgba(91, 141, 239, 0.09), transparent 28%), linear-gradient(180deg, rgba(21, 31, 50, 0.35), transparent 240px);
+}
+
+.workspace-sidebar {
+  background: color-mix(in srgb, var(--color-appGray) 94%, transparent);
+  box-shadow: 16px 0 45px rgba(0, 0, 0, 0.08);
+}
+
+.workspace-sidebar > div:first-child {
+  padding: 24px 20px 20px;
+}
+
+.workspace-sidebar h2 {
+  letter-spacing: -0.025em;
+}
+
+.workspace-documents {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+}
+
+.workspace-doc-card {
+  min-height: 58px;
+  border-color: rgba(148, 163, 184, 0.14);
+  background: rgba(15, 23, 42, 0.2);
+}
+
+.workspace-doc-card:hover {
+  transform: translateX(2px);
+  border-color: rgba(91, 141, 239, 0.5);
+}
+
+.workspace-doc-card.bg-slate-800\/90 {
+  border-color: rgba(91, 141, 239, 0.55);
+  background: rgba(91, 141, 239, 0.12);
+  box-shadow: inset 3px 0 0 var(--color-brandBlue);
+}
+
+.workspace-file-icon {
+  color: var(--color-brandBlue);
+}
+
+.workspace-ai-avatar {
+  background: linear-gradient(135deg, var(--color-brandBlue), #6274d9);
+  box-shadow: 0 8px 18px rgba(65, 105, 216, 0.2);
+}
+
+.workspace-main {
+  background: transparent;
+}
+
+.workspace-header {
+  min-height: 72px;
+  border-color: rgba(148, 163, 184, 0.13);
+  background: color-mix(in srgb, var(--color-appDark) 86%, transparent);
+}
+
+.workspace-feed {
+  width: min(100%, 980px);
+  margin: 0 auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.22) transparent;
+}
+
+.workspace-message {
+  animation: workspace-message-in 240ms ease both;
+}
+
+.workspace-bubble {
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.08);
+}
+
+.workspace-message:not(.ml-auto) .workspace-bubble {
+  max-width: min(760px, 100%);
+  background: color-mix(in srgb, var(--color-appGray) 92%, transparent);
+}
+
+.workspace-message.ml-auto .workspace-bubble {
+  background: linear-gradient(135deg, var(--color-brandBlue), #6d76db);
+  border-color: transparent;
+  box-shadow: 0 10px 24px rgba(65, 105, 216, 0.2);
+}
+
+.workspace-typing {
+  opacity: 0.75;
+}
+
+.workspace-composer {
+  background: color-mix(in srgb, var(--color-appDark) 92%, transparent);
+  border-color: rgba(148, 163, 184, 0.13);
+}
+
+.workspace-composer form input {
+  border-color: rgba(148, 163, 184, 0.2);
+  background: color-mix(in srgb, var(--color-appGray) 90%, transparent);
+  box-shadow: 0 12px 35px rgba(0, 0, 0, 0.12);
+}
+
+.workspace-composer form input:focus {
+  border-color: var(--color-brandBlue);
+  box-shadow: 0 0 0 3px rgba(91, 141, 239, 0.14), 0 12px 35px rgba(0, 0, 0, 0.12);
+}
+
+.workspace-mode {
+  color: #8d9ab0;
+}
+
+.workspace-mode > div {
+  border-color: rgba(148, 163, 184, 0.16);
+  background: color-mix(in srgb, var(--color-appGray) 92%, transparent);
+}
+
+@keyframes workspace-message-in {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (max-width: 768px) {
+  .workspace-feed {
+    width: 100%;
+  }
+
+  .workspace-header {
+    min-height: 64px;
+  }
+
+  .workspace-sidebar {
+    width: min(86vw, 340px);
+  }
+}
+
+.workspace-send-button {
+  background: linear-gradient(135deg, var(--color-brandBlue), #6274d9);
+  box-shadow: 0 8px 18px rgba(65, 105, 216, 0.28);
+}
+
+.workspace-send-button:hover:not(:disabled) {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+}
+
+.top-nav-link {
+  color: #aab6c9;
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
+.top-nav-link svg {
+  color: var(--color-brandBlue);
+}
+
+.top-nav-link:hover {
+  color: var(--color-appText);
+  background: rgba(91, 141, 239, 0.1);
+}
+
+.auth-signout {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 8px;
+  color: #9aa7ba;
+  font-size: 0.72rem;
+  font-weight: 650;
+  transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease;
+}
+
+.auth-signout:hover {
+  border-color: rgba(239, 120, 120, 0.4);
+  background: rgba(239, 120, 120, 0.1);
+  color: #f2a0a0;
+}
+
+.auth-account-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 8px;
+  color: #c0cad8;
+  font-size: 0.72rem;
+  font-weight: 650;
+  transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease;
+}
+
+.auth-account-link svg {
+  color: var(--color-brandBlue);
+}
+
+.auth-account-link:hover {
+  border-color: rgba(91, 141, 239, 0.42);
+  background: rgba(91, 141, 239, 0.1);
+  color: var(--color-appText);
+}

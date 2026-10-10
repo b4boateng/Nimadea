@@ -1,5 +1,6 @@
 const API_BASE_URL = "http://localhost:8000";
 const TOKEN_KEY = "nimadea_auth_token";
+export const AUTH_CHANGED_EVENT = "nimadea-auth-changed";
 
 export function getAuthToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -8,10 +9,12 @@ export function getAuthToken(): string | null {
 
 export function setAuthToken(token: string): void {
   window.localStorage.setItem(TOKEN_KEY, token);
+  window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
 }
 
 export function clearAuthToken(): void {
   window.localStorage.removeItem(TOKEN_KEY);
+  window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
 }
 
 export function apiUrl(path: string): string {

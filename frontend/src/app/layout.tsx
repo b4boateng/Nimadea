@@ -33,10 +33,10 @@ export default function RootLayout({
             <nav className="hidden md:flex items-center gap-4 text-xs font-medium text-slate-400">
               <Link
                 href="/"
-                className="flex items-center gap-1.5 hover:text-slate-100 transition px-3 py-1.5 rounded-lg hover:bg-slate-800"
+                className="top-nav-link flex items-center gap-1.5 transition px-3 py-1.5 rounded-lg"
               >
                 <FolderKanban size={15} />
-                <span>Notebooks</span>
+                <span>My notebooks</span>
               </Link>
             </nav>
           </div>

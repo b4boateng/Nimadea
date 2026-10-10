@@ -239,7 +239,7 @@ export default function WorkspacesDashboard() {
 
                     <div className="flex justify-between items-center pt-4 border-t border-slate-700/50 text-xs text-slate-400">
                       <span className="flex items-center gap-1.5">
-                        <FileText size={14} className="text-aiPurple" />
+                        <FileText size={14} className="text-brandBlue" />
                         {ws.documents?.length || 0} files indexed
                       </span>
                       <span className="flex items-center gap-1 text-brandBlue font-medium group-hover:translate-x-1 transition-transform">
