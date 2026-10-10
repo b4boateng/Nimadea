@@ -1,11 +1,11 @@
 from django.db import transaction
 
 from core.models import Document, DocumentChunk
-from core.services.ai_service import generate_embedding
+from core.services.ai_service import EMBEDDING_DIMENSIONS, generate_embedding
 from .preprocessor import preprocess_text
 
 
-def build_embedding_from_text(text, dimension=8):
+def build_embedding_from_text(text, dimension=EMBEDDING_DIMENSIONS):
     """Generate a real or fallback embedding vector for retrieval."""
     embedding = generate_embedding(text)
     if not embedding or all(v == 0.0 for v in embedding):
@@ -26,7 +26,8 @@ def build_embedding_from_text(text, dimension=8):
         norm = sum(v * v for v in fallback) ** 0.5 or 1.0
         return [float(v / norm) for v in fallback]
 
-    return embedding
+    normalized_embedding = list(embedding[:dimension])
+    return normalized_embedding + [0.0] * (dimension - len(normalized_embedding))
 
 
 def chunk_text(text, chunk_size=200, overlap=50):
@@ -64,25 +65,38 @@ def build_document_chunks_for_workspace(workspace_id, chunk_size=200, overlap=50
 
             chunks = chunk_text(document.extracted_text, chunk_size=chunk_size, overlap=overlap)
             for chunk_index, chunk_content in enumerate(chunks):
-                chunk, _ = DocumentChunk.objects.get_or_create(
+                chunk = DocumentChunk.objects.filter(
                     workspace=workspace,
                     document=document,
                     chunk_index=chunk_index,
-                    defaults={
-                        'content': chunk_content,
-                        'section': '',
-                        'subsection': '',
-                        'page_number': None,
-                        'embedding': build_embedding_from_text(chunk_content),
-                    },
-                )
+                ).first()
+                if chunk is None:
+                    generated_embedding = build_embedding_from_text(chunk_content)
+                    chunk = DocumentChunk.objects.create(
+                        workspace=workspace,
+                        document=document,
+                        chunk_index=chunk_index,
+                        content=chunk_content,
+                        section='',
+                        subsection='',
+                        page_number=None,
+                        embedding=generated_embedding,
+                        embedding_vector=generated_embedding,
+                    )
+                    created_chunks.append(chunk)
+                    continue
+
                 content_changed = chunk.content != chunk_content
-                if content_changed:
+                embedding_missing = (
+                    not chunk.embedding
+                    or len(chunk.embedding) != EMBEDDING_DIMENSIONS
+                    or chunk.embedding_vector is None
+                )
+                if content_changed or embedding_missing:
                     chunk.content = chunk_content
-                    chunk.embedding = build_embedding_from_text(chunk_content)
-                if not chunk.embedding:
-                    chunk.embedding = build_embedding_from_text(chunk_content)
-                chunk.save(update_fields=['content', 'embedding'])
+                    chunk.embedding = generated_embedding
+                    chunk.embedding_vector = generated_embedding
+                chunk.save(update_fields=['content', 'embedding', 'embedding_vector'])
                 created_chunks.append(chunk)
     return DocumentChunk.objects.filter(workspace_id=workspace_id).order_by('document_id', 'chunk_index')
 

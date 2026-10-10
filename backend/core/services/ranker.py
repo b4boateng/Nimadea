@@ -2,6 +2,8 @@ import math
 import os
 import requests
 from django.db.models import Q
+from django.db import connection
+from pgvector.django import CosineDistance
 
 from core.models import DocumentChunk
 from core.services.preprocessor import preprocess_text
@@ -42,7 +44,7 @@ def rank_chunks(query, inverted_index, chunk_mapping):
     return top_chunks[:5]
 
 
-def hybrid_retrieve_chunks(query, workspace_id=None, document_ids=None, limit=5):
+def hybrid_retrieve_chunks(query, workspace_id=None, document_ids=None, owner_id=None, limit=5):
     """Hybrid retrieval combining lexical scoring and vector similarity."""
     query_tokens = set(preprocess_text(query))
     query_vector = build_embedding_from_text(query)
@@ -52,8 +54,13 @@ def hybrid_retrieve_chunks(query, workspace_id=None, document_ids=None, limit=5)
         filters &= Q(workspace_id=workspace_id)
     if document_ids:
         filters &= Q(document_id__in=document_ids)
+    if owner_id is not None:
+        filters &= Q(document__owner_id=owner_id)
 
     chunks = DocumentChunk.objects.filter(filters).order_by('document_id', 'chunk_index')
+    use_database_vectors = connection.vendor == 'postgresql' and query_vector
+    if use_database_vectors:
+        chunks = chunks.annotate(vector_distance=CosineDistance('embedding_vector', query_vector))
 
     scored = []
     for chunk in chunks:
@@ -62,7 +69,10 @@ def hybrid_retrieve_chunks(query, workspace_id=None, document_ids=None, limit=5)
             if token in " ".join(preprocess_text(chunk.content)).lower():
                 token_score += 1.0
 
-        vector_score = cosine_similarity(query_vector, chunk.embedding or [0.0] * len(query_vector))
+        if use_database_vectors and chunk.embedding_vector is not None:
+            vector_score = max(0.0, 1.0 - float(chunk.vector_distance))
+        else:
+            vector_score = cosine_similarity(query_vector, chunk.embedding or [0.0] * len(query_vector))
         combined = (token_score * 0.4) + (vector_score * 0.6)
         if combined <= 0 and not query_tokens:
             combined = 0.0

@@ -6,7 +6,8 @@ import requests
 
 
 EMBEDDING_MODEL = os.environ.get("GEMINI_EMBEDDING_MODEL", "text-embedding-004")
-EMBEDDING_FALLBACK_DIMENSION = 8
+EMBEDDING_DIMENSIONS = 768
+EMBEDDING_FALLBACK_DIMENSION = EMBEDDING_DIMENSIONS
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 _model_cache = {}
 _model_cache_lock = threading.Lock()

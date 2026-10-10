@@ -133,7 +133,7 @@ class RAGScopeTests(TestCase):
 
     @patch("core.services.indexer.build_embedding_from_text")
     def test_changed_document_content_regenerates_embedding(self, mock_embedding):
-        mock_embedding.return_value = [0.4, 0.5, 0.6]
+        mock_embedding.return_value = [0.4, 0.5, 0.6] + [0.0] * 765
         document = self.document_a
         document.extracted_text = "Updated semantic content for this document."
         document.save(update_fields=["extracted_text"])
@@ -141,7 +141,8 @@ class RAGScopeTests(TestCase):
         chunks = build_document_chunks_for_workspace(self.workspace_a.id)
 
         self.assertEqual(chunks.first().content, document.extracted_text)
-        self.assertEqual(chunks.first().embedding, [0.4, 0.5, 0.6])
+        self.assertEqual(chunks.first().embedding[:3], [0.4, 0.5, 0.6])
+        self.assertEqual(len(chunks.first().embedding), 768)
         self.assertTrue(mock_embedding.called)
 
 

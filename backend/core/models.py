@@ -1,5 +1,6 @@
 from django.db import models
 from django.contrib.auth.models import User
+from pgvector.django import VectorField
 
 
 class Workspace(models.Model):
@@ -72,6 +73,7 @@ class DocumentChunk(models.Model):
     subsection = models.CharField(max_length=255, blank=True, default='')
     page_number = models.PositiveIntegerField(blank=True, null=True)
     embedding = models.JSONField(default=list, blank=True)
+    embedding_vector = VectorField(dimensions=768, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

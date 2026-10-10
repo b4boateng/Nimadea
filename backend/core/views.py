@@ -240,6 +240,7 @@ class AIQueryView(APIView):
             query=query,
             workspace_id=workspace.id,
             document_ids=selected_doc_ids or None,
+            owner_id=request.user.id,
             limit=5,
         )
 
