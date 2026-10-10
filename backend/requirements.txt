@@ -3,3 +3,5 @@ djangorestframework
 django-cors-headers
 pymupdf
 requests
+psycopg[binary]
+pgvector

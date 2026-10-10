@@ -1,4 +1,16 @@
 services:
+  db:
+    image: pgvector/pgvector:pg16
+    profiles: [postgres]
+    environment:
+      POSTGRES_DB: nimadea
+      POSTGRES_USER: nimadea
+      POSTGRES_PASSWORD: nima12345
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
   backend:
     build: .
     ports:
@@ -18,3 +30,6 @@ services:
       - 1.1.1.1   #Cloudflare
       - 1.0.0.1
     command: python manage.py runserver 0.0.0.0:8000
+
+volumes:
+  postgres_data:
