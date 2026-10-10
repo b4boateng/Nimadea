@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from rest_framework.test import APIClient
 
@@ -257,3 +258,19 @@ class AuthenticationAuthorizationTests(TestCase):
         self.assertEqual(workspace_detail.status_code, 404)
         self.assertEqual(document_download.status_code, 404)
         self.assertEqual(rag_query.status_code, 404)
+
+    @patch("core.views.extract_text_from_file", return_value="")
+    def test_upload_rejects_documents_without_extractable_text(self, mock_extractor):
+        self.client.force_authenticate(user=self.user_a)
+        upload = SimpleUploadedFile("scanned.pdf", b"not a readable text document", content_type="application/pdf")
+
+        response = self.client.post(
+            "/api/upload/",
+            {"workspace_id": self.workspace_a.id, "file": upload},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("No extractable text", response.data["error"])
+        self.assertFalse(Document.objects.filter(title="scanned.pdf").exists())
+        mock_extractor.assert_called_once()

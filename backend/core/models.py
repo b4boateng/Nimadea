@@ -23,12 +23,30 @@ class Workspace(models.Model):
 class UserProfile(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='profile')
     display_name = models.CharField(max_length=255, blank=True)
+    bio = models.TextField(blank=True)
+    institution = models.CharField(max_length=255, blank=True)
+    degree_program = models.CharField(max_length=255, blank=True)
+    year_of_study = models.PositiveSmallIntegerField(null=True, blank=True)
+    country = models.CharField(max_length=100, blank=True)
 
 
 class UserSettings(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='settings')
     timezone = models.CharField(max_length=64, default='UTC')
     email_notifications = models.BooleanField(default=True)
+    theme = models.CharField(max_length=16, default='system')
+    default_ai_mode = models.CharField(max_length=16, default='fast')
+    explanation_style = models.CharField(max_length=32, default='balanced')
+    answer_length = models.CharField(max_length=32, default='balanced')
+    exam_mode_enabled = models.BooleanField(default=False)
+    prefer_course_material = models.BooleanField(default=True)
+    show_source_references = models.BooleanField(default=True)
+    pomodoro_study_duration = models.PositiveIntegerField(default=25)
+    pomodoro_short_break = models.PositiveIntegerField(default=5)
+    pomodoro_long_break = models.PositiveIntegerField(default=15)
+    pomodoro_sessions_before_long_break = models.PositiveSmallIntegerField(default=4)
+    daily_study_target_minutes = models.PositiveIntegerField(default=60)
+    study_reminders_enabled = models.BooleanField(default=True)
 
 
 class Document(models.Model):

@@ -43,40 +43,54 @@ export default function AuthPage() {
   }
 
   return (
-    <main className="min-h-screen bg-appDark text-appText flex items-center justify-center p-6">
-      <form onSubmit={submit} className="w-full max-w-md bg-appGray border border-slate-700 rounded-2xl p-8 shadow-xl">
-        <div className="flex items-center gap-3 mb-8">
-          {registering ? <UserPlus className="text-brandBlue" /> : <LogIn className="text-brandBlue" />}
-          <div>
-            <h1 className="text-2xl font-bold">{registering ? "Create account" : "Welcome back"}</h1>
-            <p className="text-sm text-slate-400">Private study workspaces, scoped to you.</p>
-          </div>
+    <main className="auth-page">
+      <section className="auth-intro">
+        <Link href="/" className="auth-brand"><span className="auth-brand-mark"><BookOpenIcon /></span> Nimadea</Link>
+        <div className="auth-intro-copy">
+          <p className="eyebrow">A quieter way to learn</p>
+          <h1>Turn scattered notes into a study rhythm.</h1>
+          <p>Keep every notebook, document, session, and question in one private workspace built for steady progress.</p>
         </div>
+      </section>
 
-        {error && <p className="mb-4 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">{error}</p>}
+      <section className="auth-panel-wrap">
+        <form onSubmit={submit} className="auth-panel">
+          <div className="auth-panel-heading">
+            <div className="auth-icon">{registering ? <UserPlus size={18} /> : <LogIn size={18} />}</div>
+            <div>
+              <p className="eyebrow">Your study desk</p>
+              <h2>{registering ? "Create your account" : "Welcome back"}</h2>
+            </div>
+          </div>
 
-        <label className="block text-sm text-slate-300 mb-2" htmlFor="username">Username</label>
-        <input id="username" value={username} onChange={(event) => setUsername(event.target.value)} required className="w-full mb-4 rounded-lg border border-slate-600 bg-slate-900 px-3 py-3 text-sm outline-none focus:border-brandBlue" />
+          {error && <p className="auth-error">{error}</p>}
 
-        {registering && (
-          <>
-            <label className="block text-sm text-slate-300 mb-2" htmlFor="email">Email</label>
-            <input id="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} className="w-full mb-4 rounded-lg border border-slate-600 bg-slate-900 px-3 py-3 text-sm outline-none focus:border-brandBlue" />
-          </>
-        )}
+          <label htmlFor="username">Username</label>
+          <input id="username" value={username} onChange={(event) => setUsername(event.target.value)} required autoComplete="username" />
 
-        <label className="block text-sm text-slate-300 mb-2" htmlFor="password">Password</label>
-        <input id="password" type="password" minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} required className="w-full mb-6 rounded-lg border border-slate-600 bg-slate-900 px-3 py-3 text-sm outline-none focus:border-brandBlue" />
+          {registering && (
+            <>
+              <label htmlFor="email">Email <span>optional</span></label>
+              <input id="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" />
+            </>
+          )}
 
-        <button disabled={busy} className="w-full rounded-lg bg-brandBlue py-3 font-medium text-white disabled:opacity-50">
-          {busy ? "Please wait..." : registering ? "Register" : "Login"}
-        </button>
+          <label htmlFor="password">Password</label>
+          <input id="password" type="password" minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} required autoComplete={registering ? "new-password" : "current-password"} />
 
-        <button type="button" onClick={() => setRegistering((value) => !value)} className="mt-4 w-full text-sm text-brandBlue hover:underline">
-          {registering ? "Already have an account? Login" : "Need an account? Register"}
-        </button>
-        <Link href="/" className="mt-5 block text-center text-xs text-slate-500 hover:text-slate-300">Back to home</Link>
-      </form>
+          <button disabled={busy} className="auth-submit">
+            {busy ? "Opening your desk..." : registering ? "Create account" : "Enter workspace"}
+          </button>
+
+          <button type="button" onClick={() => setRegistering((value) => !value)} className="auth-switch">
+            {registering ? "Already have an account? Log in" : "New to Nimadea? Create an account"}
+          </button>
+        </form>
+      </section>
     </main>
   );
+}
+
+function BookOpenIcon() {
+  return <span className="auth-glyph">N</span>;
 }

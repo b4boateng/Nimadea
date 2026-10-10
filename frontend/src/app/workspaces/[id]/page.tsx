@@ -23,8 +23,6 @@ import {
   Trash2,
   Bot,
   User,
-  CheckCircle,
-  AlertCircle,
   ArrowLeft,
   CheckSquare,
   Square,
@@ -69,12 +67,6 @@ type WorkspaceType = {
   studied_hours: number;
   documents: DocumentType[];
   created_at: string;
-};
-
-type ToastState = {
-  show: boolean;
-  msg: string;
-  type: "success" | "error";
 };
 
 /* =========================================================
@@ -184,13 +176,6 @@ export default function WorkspaceChatPage({
   const [mobileSidebarOpen, setMobileSidebarOpen] =
     useState(false);
 
-  const [toast, setToast] =
-    useState<ToastState>({
-      show: false,
-      msg: "",
-      type: "success",
-    });
-
   /* =======================================================
      REFS
   ======================================================= */
@@ -205,23 +190,8 @@ export default function WorkspaceChatPage({
      TOAST
   ======================================================= */
 
-  const showToast = useCallback((
-    msg: string,
-    type: "success" | "error"
-  ) => {
-    setToast({
-      show: true,
-      msg,
-      type,
-    });
-
-    setTimeout(() => {
-      setToast({
-        show: false,
-        msg: "",
-        type: "success",
-      });
-    }, 4000);
+  const showToast = useCallback((...args: unknown[]) => {
+    void args;
   }, []);
 
   /* =======================================================
@@ -1087,13 +1057,19 @@ export default function WorkspaceChatPage({
                               Sources
                             </p>
                             <ul className="space-y-1">
-                              {message.sources.map((source, sourceIndex) => (
+                              {message.sources
+                                .filter((source, sourceIndex, sources) =>
+                                  sources.findIndex(
+                                    (candidate) => candidate.document_id === source.document_id
+                                  ) === sourceIndex
+                                )
+                                .map((source, sourceIndex) => (
                                 <li key={`${source.document_id}-${sourceIndex}`}>
                                   Document {source.document_id}
                                   {source.section ? ` - ${source.section}` : ""}
                                   {source.page_number ? `, page ${source.page_number}` : ""}
                                 </li>
-                              ))}
+                                ))}
                             </ul>
                           </div>
                         )}
@@ -1252,34 +1228,6 @@ export default function WorkspaceChatPage({
         </div>
 
       </section>
-
-      {/* ===================================================
-          TOAST
-      =================================================== */}
-
-      <div
-        className={`fixed bottom-8 right-8 transform transition-transform duration-300 ${
-          toast.show
-            ? "translate-y-0"
-            : "translate-y-[150%]"
-        } ${
-          toast.type === "success"
-            ? "bg-successGreen"
-            : "bg-red-500"
-        } text-white py-3 px-5 rounded-xl shadow-2xl flex items-center gap-3 z-50`}
-      >
-
-        {toast.type === "success" ? (
-          <CheckCircle size={20} />
-        ) : (
-          <AlertCircle size={20} />
-        )}
-
-        <span className="text-sm font-medium">
-          {toast.msg}
-        </span>
-
-      </div>
 
       {/* ===================================================
           GLOBAL AI MARKDOWN STYLES

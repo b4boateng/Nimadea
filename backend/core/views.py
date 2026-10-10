@@ -148,6 +148,19 @@ class DocumentUploadView(APIView):
             file=uploaded_file
         )
         doc.extracted_text = extract_text_from_file(doc.file.path)
+        if not doc.extracted_text or not doc.extracted_text.strip():
+            if doc.file and os.path.isfile(doc.file.path):
+                os.remove(doc.file.path)
+            doc.delete()
+            return Response(
+                {
+                    "error": (
+                        "No extractable text was found in this document. "
+                        "Upload a text-based PDF or TXT/Markdown file."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         doc.save()
 
         if doc.workspace_id:

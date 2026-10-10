@@ -18,13 +18,36 @@ class RegistrationSerializer(serializers.Serializer):
 class ProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = UserProfile
-        fields = ['display_name']
+        fields = [
+            'display_name',
+            'bio',
+            'institution',
+            'degree_program',
+            'year_of_study',
+            'country',
+        ]
 
 
 class SettingsSerializer(serializers.ModelSerializer):
     class Meta:
         model = UserSettings
-        fields = ['timezone', 'email_notifications']
+        fields = [
+            'timezone',
+            'email_notifications',
+            'theme',
+            'default_ai_mode',
+            'explanation_style',
+            'answer_length',
+            'exam_mode_enabled',
+            'prefer_course_material',
+            'show_source_references',
+            'pomodoro_study_duration',
+            'pomodoro_short_break',
+            'pomodoro_long_break',
+            'pomodoro_sessions_before_long_break',
+            'daily_study_target_minutes',
+            'study_reminders_enabled',
+        ]
 
 class DocumentSerializer(serializers.ModelSerializer):
     class Meta:

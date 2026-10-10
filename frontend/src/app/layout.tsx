@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { BookOpen, Sparkles, FolderKanban } from "lucide-react";
+import { FolderKanban } from "lucide-react";
 import AuthStatus from "@/components/AuthStatus";
+import ThemeToggle from "@/components/ThemeToggle";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -21,8 +22,8 @@ export default function RootLayout({
         <header className="h-16 border-b border-slate-800 bg-appGray/70 backdrop-blur-md sticky top-0 z-50 px-6 flex items-center justify-between">
           <div className="flex items-center gap-6">
             <Link href="/" className="flex items-center gap-2 group">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-brandBlue to-aiPurple flex items-center justify-center text-white shadow-lg">
-                <BookOpen size={18} />
+              <div className="app-brand-mark w-9 h-9 rounded-xl bg-gradient-to-tr from-brandBlue to-aiPurple flex items-center justify-center text-white shadow-lg">
+                N
               </div>
               <span className="text-lg font-bold bg-gradient-to-r from-slate-100 to-slate-300 bg-clip-text text-transparent group-hover:text-brandBlue transition">
                 Nimadea
@@ -41,11 +42,8 @@ export default function RootLayout({
           </div>
 
           <div className="flex items-center gap-3">
+            <ThemeToggle />
             <AuthStatus />
-            <span className="flex items-center gap-1.5 text-xs text-slate-400 bg-slate-900 border border-slate-700/80 px-3 py-1.5 rounded-full">
-              <Sparkles size={13} className="text-aiPurple animate-pulse" />
-              <span>Local Ollama</span>
-            </span>
           </div>
         </header>
 

@@ -9,6 +9,10 @@ EMBEDDING_MODEL = os.environ.get("GEMINI_EMBEDDING_MODEL", "text-embedding-004")
 EMBEDDING_DIMENSIONS = 768
 EMBEDDING_FALLBACK_DIMENSION = EMBEDDING_DIMENSIONS
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
+OLLAMA_API_URL = os.environ.get(
+    "OLLAMA_API_URL", "http://host.docker.internal:11434/api/chat"
+)
+OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "nimadea-tutor:latest")
 _model_cache = {}
 _model_cache_lock = threading.Lock()
 
@@ -99,6 +103,35 @@ def generate_embedding(text):
         return [0.0] * EMBEDDING_FALLBACK_DIMENSION
     except (KeyError, TypeError, ValueError):
         return [0.0] * EMBEDDING_FALLBACK_DIMENSION
+
+
+def query_local_ollama(user_query, context):
+    context = (context or "No specific study material was retrieved.")[:12000]
+    prompt = (
+        "You are an expert AI study assistant. Use the supplied study material "
+        "as the primary source of truth and avoid inventing citations.\n\n"
+        f"STUDY MATERIAL\n{context}\n\nQUESTION\n{user_query}"
+    )
+    try:
+        response = requests.post(
+            OLLAMA_API_URL,
+            json={
+                "model": OLLAMA_MODEL,
+                "messages": [{"role": "user", "content": prompt}],
+                "stream": False,
+                "options": {"temperature": 0.2, "num_predict": 256},
+            },
+            timeout=120,
+        )
+        response.raise_for_status()
+        content = response.json().get("message", {}).get("content")
+        if content:
+            return content
+        return "System Error: Local Ollama returned no text."
+    except requests.exceptions.RequestException as error:
+        return f"System Error: Gemini and local Ollama were unavailable ({error})."
+    except (KeyError, TypeError, ValueError):
+        return "System Error: Local Ollama returned an unsupported response."
 
 
 class GeminiProvider:
@@ -196,8 +229,10 @@ STUDENT QUESTION
         except requests.exceptions.HTTPError as e:
             status_code = e.response.status_code if e.response is not None else "unknown"
             return f"System Error: LLM service returned HTTP {status_code}. Please try again."
+        except requests.exceptions.Timeout:
+            return query_local_ollama(user_query, context)
         except requests.exceptions.RequestException as e:
-            return f"System Error: Failed to reach the LLM service ({e})."
+            return query_local_ollama(user_query, context)
         except (KeyError, IndexError, TypeError, ValueError):
             return "System Error: Gemini returned an empty or unsupported response."
 
