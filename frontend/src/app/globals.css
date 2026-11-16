@@ -890,3 +890,32 @@
   background: rgba(91, 141, 239, 0.1);
   color: var(--color-appText);
 }
+
+.inline-status {
+  width: min(100%, 720px);
+  margin: 0 auto 18px;
+  padding: 11px 14px;
+  border: 1px solid rgba(91, 141, 239, 0.3);
+  border-radius: 10px;
+  background: rgba(91, 141, 239, 0.1);
+  color: #b8cdfd;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.inline-status.success {
+  border-color: rgba(54, 201, 148, 0.3);
+  background: rgba(54, 201, 148, 0.1);
+  color: #8ee4c3;
+}
+
+.inline-status.error {
+  border-color: rgba(239, 120, 120, 0.35);
+  background: rgba(239, 120, 120, 0.1);
+  color: #f4aaaa;
+}
+
+.workspace-status {
+  flex: 0 0 auto;
+  margin: 12px auto 0;
+}

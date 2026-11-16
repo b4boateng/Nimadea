@@ -1,12 +1,10 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { FolderKanban } from "lucide-react";
 import AuthStatus from "@/components/AuthStatus";
 import ThemeToggle from "@/components/ThemeToggle";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Nimadea - AI Study & Research Hub",
+  title: "StudyHub - AI Study & Research Hub",
   description: "Privacy-first study workspace powered by Django, Next.js, and Ollama RAG.",
 };
 
@@ -21,24 +19,15 @@ export default function RootLayout({
         {/* Global Top Navbar */}
         <header className="h-16 border-b border-slate-800 bg-appGray/70 backdrop-blur-md sticky top-0 z-50 px-6 flex items-center justify-between">
           <div className="flex items-center gap-6">
-            <Link href="/" className="flex items-center gap-2 group">
+            <div className="flex items-center gap-2">
               <div className="app-brand-mark w-9 h-9 rounded-xl bg-gradient-to-tr from-brandBlue to-aiPurple flex items-center justify-center text-white shadow-lg">
-                N
+                S
               </div>
-              <span className="text-lg font-bold bg-gradient-to-r from-slate-100 to-slate-300 bg-clip-text text-transparent group-hover:text-brandBlue transition">
-                Nimadea
+              <span className="text-lg font-bold text-brandBlue">
+                StudyHub
               </span>
-            </Link>
+            </div>
 
-            <nav className="hidden md:flex items-center gap-4 text-xs font-medium text-slate-400">
-              <Link
-                href="/"
-                className="top-nav-link flex items-center gap-1.5 transition px-3 py-1.5 rounded-lg"
-              >
-                <FolderKanban size={15} />
-                <span>My notebooks</span>
-              </Link>
-            </nav>
           </div>
 
           <div className="flex items-center gap-3">

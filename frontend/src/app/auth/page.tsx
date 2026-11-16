@@ -45,7 +45,7 @@ export default function AuthPage() {
   return (
     <main className="auth-page">
       <section className="auth-intro">
-        <Link href="/" className="auth-brand"><span className="auth-brand-mark"><BookOpenIcon /></span> Nimadea</Link>
+        <Link href="/" className="auth-brand"><span className="auth-brand-mark"><BookOpenIcon /></span> StudyHub</Link>
         <div className="auth-intro-copy">
           <p className="eyebrow">A quieter way to learn</p>
           <h1>Turn scattered notes into a study rhythm.</h1>
@@ -83,7 +83,7 @@ export default function AuthPage() {
           </button>
 
           <button type="button" onClick={() => setRegistering((value) => !value)} className="auth-switch">
-            {registering ? "Already have an account? Log in" : "New to Nimadea? Create an account"}
+            {registering ? "Already have an account? Log in" : "New to StudyHub? Create an account"}
           </button>
         </form>
       </section>
@@ -92,5 +92,5 @@ export default function AuthPage() {
 }
 
 function BookOpenIcon() {
-  return <span className="auth-glyph">N</span>;
+  return <span className="auth-glyph">S</span>;
 }

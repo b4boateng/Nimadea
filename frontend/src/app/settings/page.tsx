@@ -67,7 +67,7 @@ const emptyProfile: Profile["profile"] = {
 
 const sections: { id: Section; label: string; description: string; icon: typeof UserRound }[] = [
   { id: "profile", label: "Profile", description: "Your identity", icon: UserRound },
-  { id: "learning", label: "AI Tutor", description: "How Nimadea teaches", icon: BrainCircuit },
+  { id: "learning", label: "AI Tutor", description: "How StudyHub teaches", icon: BrainCircuit },
   { id: "productivity", label: "Productivity", description: "Pomodoro and goals", icon: Timer },
   { id: "appearance", label: "Appearance", description: "Theme and language", icon: Palette },
   { id: "privacy", label: "Privacy", description: "Your data and security", icon: ShieldCheck },
@@ -120,7 +120,7 @@ export default function SettingsPage() {
           <Link href="/" className="settings-back"><ArrowLeft size={15} /> Notebooks</Link>
           <p className="eyebrow">Personalize your study desk</p>
           <h1>Settings</h1>
-          <p>Shape how Nimadea teaches, tracks, and presents your work.</p>
+          <p>Shape how StudyHub teaches, tracks, and presents your work.</p>
         </div>
 
         <div className="settings-layout">
@@ -148,7 +148,7 @@ export default function SettingsPage() {
                 <div className="settings-grid">
                   <Field label="Username"><input value={profile?.username || ""} disabled /></Field>
                   <Field label="Email"><input value={profile?.email || ""} disabled /></Field>
-                  <Field label="Display name"><input value={profileFields.display_name} onChange={(event) => setProfileFields({ ...profileFields, display_name: event.target.value })} placeholder="How should Nimadea address you?" /></Field>
+                  <Field label="Display name"><input value={profileFields.display_name} onChange={(event) => setProfileFields({ ...profileFields, display_name: event.target.value })} placeholder="How should StudyHub address you?" /></Field>
                   <Field label="Institution"><input value={profileFields.institution} onChange={(event) => setProfileFields({ ...profileFields, institution: event.target.value })} placeholder="University or school" /></Field>
                   <Field label="Degree / program"><input value={profileFields.degree_program} onChange={(event) => setProfileFields({ ...profileFields, degree_program: event.target.value })} placeholder="Computer Engineering" /></Field>
                   <Field label="Year of study"><input type="number" min="1" max="20" value={profileFields.year_of_study || ""} onChange={(event) => setProfileFields({ ...profileFields, year_of_study: event.target.value ? Number(event.target.value) : null })} placeholder="3" /></Field>
@@ -183,7 +183,7 @@ export default function SettingsPage() {
                   <Field label="Sessions before long break"><input type="number" min="1" value={settings.pomodoro_sessions_before_long_break} onChange={(event) => updateSetting("pomodoro_sessions_before_long_break", Number(event.target.value))} /></Field>
                   <Field label="Daily study target (minutes)"><input type="number" min="1" value={settings.daily_study_target_minutes} onChange={(event) => updateSetting("daily_study_target_minutes", Number(event.target.value))} /></Field>
                 </div>
-                <Toggle label="Study reminders" description="Allow Nimadea to use your study target for future reminders." checked={settings.study_reminders_enabled} onChange={(value) => updateSetting("study_reminders_enabled", value)} />
+                <Toggle label="Study reminders" description="Allow StudyHub to use your study target for future reminders." checked={settings.study_reminders_enabled} onChange={(value) => updateSetting("study_reminders_enabled", value)} />
                 <SaveButton label="Save productivity defaults" />
               </form>
             )}

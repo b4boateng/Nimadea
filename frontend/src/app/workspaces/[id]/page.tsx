@@ -175,6 +175,7 @@ export default function WorkspaceChatPage({
 
   const [mobileSidebarOpen, setMobileSidebarOpen] =
     useState(false);
+  const [status, setStatus] = useState<{ message: string; type: "success" | "error" } | null>(null);
 
   /* =======================================================
      REFS
@@ -190,8 +191,8 @@ export default function WorkspaceChatPage({
      TOAST
   ======================================================= */
 
-  const showToast = useCallback((...args: unknown[]) => {
-    void args;
+  const showToast = useCallback((message: string, type: "success" | "error") => {
+    setStatus({ message, type });
   }, []);
 
   /* =======================================================
@@ -988,6 +989,12 @@ export default function WorkspaceChatPage({
           </div>
 
         </header>
+
+        {status && (
+          <div className={`inline-status workspace-status ${status.type}`} role="status">
+            {status.message}
+          </div>
+        )}
 
         {/* =================================================
             MESSAGE FEED

@@ -34,8 +34,9 @@ export default function WorkspacesDashboard() {
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [targetHours, setTargetHours] = useState(10);
-  const showToast = useCallback((...args: unknown[]) => {
-    void args;
+  const [status, setStatus] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  const showToast = useCallback((message: string, type: "success" | "error") => {
+    setStatus({ message, type });
   }, []);
 
   const fetchWorkspaces = useCallback(async () => {
@@ -149,6 +150,12 @@ export default function WorkspacesDashboard() {
             <span>New notebook</span>
           </button>
         </div>
+
+        {status && (
+          <div className={`inline-status ${status.type}`} role="status">
+            {status.message}
+          </div>
+        )}
 
         <section className="dashboard-stats grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-10" aria-label="Study overview">
           <div className="dashboard-stat">
