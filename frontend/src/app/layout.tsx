@@ -5,7 +5,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "StudyHub - AI Study & Research Hub",
-  description: "Privacy-first study workspace powered by Django, Next.js, and Ollama RAG.",
+  description: "Study workspace powered by Django, Next.js, and Gemini RAG.",
 };
 
 export default function RootLayout({

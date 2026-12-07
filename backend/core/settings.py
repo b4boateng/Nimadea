@@ -14,9 +14,11 @@ from pathlib import Path
 import os
 import secrets
 from urllib.parse import urlparse
+from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
 
 
 # Quick-start development settings - unsuitable for production
@@ -92,6 +94,8 @@ WSGI_APPLICATION = 'core.wsgi.application'
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
 database_url = os.environ.get("DATABASE_URL")
+if os.environ.get("NIMADEA_LOCAL_DB", "").lower() in {"1", "true", "yes", "on"}:
+    database_url = None
 if database_url:
     parsed_database_url = urlparse(database_url)
     DATABASES = {
@@ -158,6 +162,9 @@ MAILERS = {
         'BACKEND': 'django.core.mail.backends.console.EmailBackend',
     },
 }
+
+# Used to build links in emails, such as password resets.
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000").rstrip("/")
 
 # Allow requests from the Next.js frontend
 CORS_ALLOWED_ORIGINS = [

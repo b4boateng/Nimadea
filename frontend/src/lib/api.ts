@@ -21,6 +21,19 @@ export function apiUrl(path: string): string {
   return `${API_BASE_URL}${path}`;
 }
 
+/** Picks the most useful message out of a Django REST framework error body. */
+export function errorMessage(data: unknown, fallback: string): string {
+  if (!data || typeof data !== "object") return fallback;
+  const body = data as Record<string, unknown>;
+  const keys = ["error", "detail", "non_field_errors", ...Object.keys(body)];
+  for (const key of keys) {
+    const value = body[key];
+    const text = Array.isArray(value) ? value[0] : value;
+    if (typeof text === "string") return text;
+  }
+  return fallback;
+}
+
 export function authFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   const token = getAuthToken();
@@ -31,7 +44,7 @@ export function authFetch(path: string, init: RequestInit = {}): Promise<Respons
     if (
       response.status === 401 &&
       typeof window !== "undefined" &&
-      window.location.pathname !== "/auth"
+      !window.location.pathname.startsWith("/auth")
     ) {
       clearAuthToken();
       // The API helper has no access to a Next router instance.

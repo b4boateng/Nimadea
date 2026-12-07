@@ -19,9 +19,7 @@ services:
       - .:/app
     environment:
       - PYTHONUNBUFFERED=1
-      - OLLAMA_HOST=http://host.docker.internal:11434/api/generate
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      - DATABASE_URL=postgresql://nimadea:nima12345@db:5432/nimadea
     env_file:
       - .env
     dns:

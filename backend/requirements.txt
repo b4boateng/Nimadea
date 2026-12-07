@@ -5,3 +5,4 @@ pymupdf
 requests
 psycopg[binary]
 pgvector
+python-dotenv

@@ -1,33 +1,8 @@
 from django.db import transaction
 
 from core.models import Document, DocumentChunk
-from core.services.ai_service import EMBEDDING_DIMENSIONS, generate_embedding
+from core.services.ai_service import EMBEDDING_MODEL, generate_embedding
 from .preprocessor import preprocess_text
-
-
-def build_embedding_from_text(text, dimension=EMBEDDING_DIMENSIONS):
-    """Generate a real or fallback embedding vector for retrieval."""
-    embedding = generate_embedding(text)
-    if not embedding or all(v == 0.0 for v in embedding):
-        tokens = preprocess_text(text)
-        if not tokens:
-            return [0.0] * dimension
-
-        frequencies = {}
-        for token in tokens:
-            frequencies[token] = frequencies.get(token, 0) + 1
-
-        fallback = [0.0] * dimension
-        for idx, token in enumerate(sorted(frequencies.keys())):
-            value = frequencies[token]
-            vector_position = idx % dimension
-            fallback[vector_position] += float(value)
-
-        norm = sum(v * v for v in fallback) ** 0.5 or 1.0
-        return [float(v / norm) for v in fallback]
-
-    normalized_embedding = list(embedding[:dimension])
-    return normalized_embedding + [0.0] * (dimension - len(normalized_embedding))
 
 
 def chunk_text(text, chunk_size=200, overlap=50):
@@ -57,7 +32,9 @@ def chunk_text(text, chunk_size=200, overlap=50):
 def build_document_chunks_for_workspace(workspace_id, chunk_size=200, overlap=50):
     """Create and return the chunk records for every document in a workspace."""
     workspace = Document._meta.get_field('workspace').remote_field.model.objects.get(pk=workspace_id)
-    created_chunks = []
+    # After one failure, stop calling the service for the rest of this run.
+    # Chunks left without a vector are picked up again next time.
+    service_available = True
 
     for document in workspace.documents.all():
             if not document.extracted_text:
@@ -71,33 +48,29 @@ def build_document_chunks_for_workspace(workspace_id, chunk_size=200, overlap=50
                     chunk_index=chunk_index,
                 ).first()
                 if chunk is None:
-                    generated_embedding = build_embedding_from_text(chunk_content)
-                    chunk = DocumentChunk.objects.create(
+                    chunk = DocumentChunk(
                         workspace=workspace,
                         document=document,
                         chunk_index=chunk_index,
-                        content=chunk_content,
-                        section='',
-                        subsection='',
-                        page_number=None,
-                        embedding=generated_embedding,
-                        embedding_vector=generated_embedding,
                     )
-                    created_chunks.append(chunk)
+                elif (
+                    chunk.content == chunk_content
+                    and chunk.embedding_model == EMBEDDING_MODEL
+                    and chunk.embedding_vector is not None
+                ):
                     continue
 
-                content_changed = chunk.content != chunk_content
-                embedding_missing = (
-                    not chunk.embedding
-                    or len(chunk.embedding) != EMBEDDING_DIMENSIONS
-                    or chunk.embedding_vector is None
-                )
-                if content_changed or embedding_missing:
-                    chunk.content = chunk_content
-                    chunk.embedding = generated_embedding
-                    chunk.embedding_vector = generated_embedding
-                chunk.save(update_fields=['content', 'embedding', 'embedding_vector'])
-                created_chunks.append(chunk)
+                embedding = None
+                if service_available:
+                    embedding = generate_embedding(chunk_content, title=document.title)
+                    service_available = embedding is not None
+
+                chunk.content = chunk_content
+                chunk.embedding = embedding or []
+                chunk.embedding_vector = embedding
+                chunk.embedding_model = EMBEDDING_MODEL if embedding else ''
+                chunk.save()
+
     return DocumentChunk.objects.filter(workspace_id=workspace_id).order_by('document_id', 'chunk_index')
 
 

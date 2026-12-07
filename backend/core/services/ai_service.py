@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import threading
@@ -5,14 +6,10 @@ import time
 import requests
 
 
-EMBEDDING_MODEL = os.environ.get("GEMINI_EMBEDDING_MODEL", "text-embedding-004")
+EMBEDDING_MODEL = os.environ.get("GEMINI_EMBEDDING_MODEL", "gemini-embedding-2")
 EMBEDDING_DIMENSIONS = 768
-EMBEDDING_FALLBACK_DIMENSION = EMBEDDING_DIMENSIONS
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
-OLLAMA_API_URL = os.environ.get(
-    "OLLAMA_API_URL", "http://host.docker.internal:11434/api/chat"
-)
-OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "nimadea-tutor:latest")
+logger = logging.getLogger(__name__)
 _model_cache = {}
 _model_cache_lock = threading.Lock()
 
@@ -74,64 +71,48 @@ def _extract_response_text(data):
     raise ValueError("Gemini response did not contain text")
 
 
-def generate_embedding(text):
-    """Return a full Gemini vector, or a zero vector when embeddings are unavailable."""
+def generate_embedding(text, is_query=False, title=None):
+    """Return a Gemini embedding, or None when one cannot be produced."""
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
-        return [0.0] * EMBEDDING_FALLBACK_DIMENSION
+        logger.warning("Embedding skipped: GEMINI_API_KEY is not set.")
+        return None
 
-    url = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{EMBEDDING_MODEL}:embedContent?key="
-        f"{api_key}"
-    )
+    # gemini-embedding-2 takes the retrieval task as a prefix on the text.
+    if EMBEDDING_MODEL.startswith("gemini-embedding-2"):
+        if is_query:
+            text = f"task: search result | query: {text}"
+        else:
+            text = f"title: {title or 'none'} | text: {text}"
 
+    url = f"{GEMINI_API_BASE}/models/{EMBEDDING_MODEL}:embedContent"
     payload = {
         "model": f"models/{EMBEDDING_MODEL}",
         "content": {"parts": [{"text": text}]},
+        "outputDimensionality": EMBEDDING_DIMENSIONS,
     }
 
     try:
-        response = requests.post(url, json=payload, timeout=60)
+        for attempt in range(4):
+            response = requests.post(
+                url, json=payload, headers={"x-goog-api-key": api_key}, timeout=60
+            )
+            if response.status_code not in {429, 500, 502, 503, 504} or attempt == 3:
+                break
+            time.sleep(2 ** (attempt + 1))
         response.raise_for_status()
-        data = response.json()
-        values = data.get("embedding", {}).get("values")
-        if values:
-            return values
-        return [0.0] * EMBEDDING_FALLBACK_DIMENSION
-    except requests.exceptions.RequestException:
-        return [0.0] * EMBEDDING_FALLBACK_DIMENSION
-    except (KeyError, TypeError, ValueError):
-        return [0.0] * EMBEDDING_FALLBACK_DIMENSION
+        values = response.json()["embedding"]["values"]
+    except (requests.exceptions.RequestException, KeyError, TypeError, ValueError) as error:
+        logger.warning("Embedding with %s failed: %s", EMBEDDING_MODEL, error)
+        return None
 
-
-def query_local_ollama(user_query, context):
-    context = (context or "No specific study material was retrieved.")[:12000]
-    prompt = (
-        "You are an expert AI study assistant. Use the supplied study material "
-        "as the primary source of truth and avoid inventing citations.\n\n"
-        f"STUDY MATERIAL\n{context}\n\nQUESTION\n{user_query}"
-    )
-    try:
-        response = requests.post(
-            OLLAMA_API_URL,
-            json={
-                "model": OLLAMA_MODEL,
-                "messages": [{"role": "user", "content": prompt}],
-                "stream": False,
-                "options": {"temperature": 0.2, "num_predict": 256},
-            },
-            timeout=120,
+    if len(values) != EMBEDDING_DIMENSIONS:
+        logger.warning(
+            "Embedding with %s returned %d dimensions, expected %d.",
+            EMBEDDING_MODEL, len(values), EMBEDDING_DIMENSIONS,
         )
-        response.raise_for_status()
-        content = response.json().get("message", {}).get("content")
-        if content:
-            return content
-        return "System Error: Local Ollama returned no text."
-    except requests.exceptions.RequestException as error:
-        return f"System Error: Gemini and local Ollama were unavailable ({error})."
-    except (KeyError, TypeError, ValueError):
-        return "System Error: Local Ollama returned an unsupported response."
+        return None
+    return values
 
 
 class GeminiProvider:
@@ -208,12 +189,17 @@ STUDENT QUESTION
                     f"{model}:generateContent?key={api_key}"
                 )
                 for attempt in range(3):
-                    response = requests.post(model_url, json=payload, timeout=60)
+                    try:
+                        response = requests.post(model_url, json=payload, timeout=60)
+                    except requests.exceptions.RequestException:
+                        # Timed out or unreachable: move on to the next model.
+                        response = None
+                        break
                     if response.status_code not in {429, 500, 502, 503, 504}:
                         break
                     if attempt < 2:
                         time.sleep(2 ** attempt)
-                if response.status_code in {429, 500, 502, 503, 504}:
+                if response is None or response.status_code in {429, 500, 502, 503, 504}:
                     continue
                 response.raise_for_status()
                 try:
@@ -224,15 +210,16 @@ STUDENT QUESTION
 
             if response_format_error:
                 raise response_format_error
+            if response is None:
+                return "System Error: Gemini did not respond. Please try again."
             response.raise_for_status()
             return "System Error: Gemini returned no usable response."
         except requests.exceptions.HTTPError as e:
             status_code = e.response.status_code if e.response is not None else "unknown"
             return f"System Error: LLM service returned HTTP {status_code}. Please try again."
-        except requests.exceptions.Timeout:
-            return query_local_ollama(user_query, context)
-        except requests.exceptions.RequestException as e:
-            return query_local_ollama(user_query, context)
+        except requests.exceptions.RequestException:
+            # The message omits the exception text, which can include the API key.
+            return "System Error: Could not reach the LLM service. Please try again."
         except (KeyError, IndexError, TypeError, ValueError):
             return "System Error: Gemini returned an empty or unsupported response."
 

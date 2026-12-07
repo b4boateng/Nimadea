@@ -1,18 +1,28 @@
 import os
+from django.conf import settings as django_settings
 from django.contrib.auth import authenticate
+from django.contrib.auth.tokens import default_token_generator
+from django.core.mail import send_mail
 from django.http import FileResponse
 from django.contrib.auth.models import User
+from django.utils.encoding import force_bytes
+from django.utils.http import urlencode, urlsafe_base64_encode
 from rest_framework.authtoken.models import Token
 from rest_framework.permissions import AllowAny
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from .models import Workspace, Document, IndexStore, UserProfile, UserSettings
+from .services.quiz import DIFFICULTY_GUIDES, QuizError, generate_feedback, generate_quiz
 from .serializers import (
     WorkspaceSerializer,
     DocumentSerializer,
     ProfileSerializer,
     RegistrationSerializer,
+    QuizFeedbackSerializer,
+    PasswordResetRequestSerializer,
+    PasswordResetConfirmSerializer,
     SettingsSerializer,
 )
 
@@ -33,6 +43,52 @@ class RegisterView(APIView):
             {'token': token.key, 'user': {'id': user.id, 'username': user.username, 'email': user.email}},
             status=status.HTTP_201_CREATED,
         )
+
+
+class PasswordResetThrottle(AnonRateThrottle):
+    scope = 'password_reset'
+    rate = '5/hour'
+
+
+class PasswordResetRequestView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_classes = [PasswordResetThrottle]
+
+    def post(self, request):
+        serializer = PasswordResetRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data['email']
+
+        for user in User.objects.filter(email__iexact=email, is_active=True):
+            if not user.has_usable_password():
+                continue
+            query = urlencode({
+                'uid': urlsafe_base64_encode(force_bytes(user.pk)),
+                'token': default_token_generator.make_token(user),
+            })
+            send_mail(
+                'Reset your StudyHub password',
+                f'A password reset was requested for the account "{user.username}".\n\n'
+                f'Choose a new password here:\n{django_settings.FRONTEND_URL}/auth/reset?{query}\n\n'
+                'If you did not request this, you can ignore this email.',
+                None,
+                [user.email],
+            )
+
+        # The same reply either way, so this cannot be used to discover accounts.
+        return Response({'message': 'If an account uses that email, a reset link has been sent.'})
+
+
+class PasswordResetConfirmView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = PasswordResetConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response({'message': 'Your password has been changed. You can now log in.'})
 
 
 class ProfileView(APIView):
@@ -272,6 +328,58 @@ class AIQueryView(APIView):
             "ai_response": ai_response,
             "sources": source_metadata,
         })
+
+
+class QuizView(APIView):
+    def post(self, request):
+        difficulty = request.data.get('difficulty', 'medium')
+        if difficulty not in DIFFICULTY_GUIDES:
+            return Response({"error": "difficulty must be easy, medium or hard."}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            workspace_id = int(request.data.get('workspace_id'))
+            count = int(request.data.get('count', 5))
+            document_ids = {int(doc_id) for doc_id in request.data.get('document_ids') or []}
+        except (TypeError, ValueError):
+            return Response({"error": "workspace_id, count and document_ids must be numbers."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not 1 <= count <= 10:
+            return Response({"error": "count must be between 1 and 10."}, status=status.HTTP_400_BAD_REQUEST)
+
+        workspace = owned_workspace(request, workspace_id)
+        if not workspace:
+            return Response({"error": "Workspace not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        if not document_ids:
+            return Response({"error": "Select at least one document."}, status=status.HTTP_400_BAD_REQUEST)
+
+        documents = list(Document.objects.filter(workspace=workspace, owner=request.user, id__in=document_ids))
+        if len(documents) != len(document_ids):
+            return Response(
+                {"error": "One or more selected documents are outside this workspace."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            questions = generate_quiz(documents, difficulty, count)
+        except QuizError as error:
+            return Response({"error": str(error)}, status=status.HTTP_502_BAD_GATEWAY)
+
+        return Response({"difficulty": difficulty, "questions": questions})
+
+
+class QuizFeedbackView(APIView):
+    def post(self, request):
+        serializer = QuizFeedbackSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            feedback = generate_feedback(
+                serializer.validated_data['difficulty'],
+                [dict(item) for item in serializer.validated_data['results']],
+            )
+        except QuizError as error:
+            return Response({"error": str(error)}, status=status.HTTP_502_BAD_GATEWAY)
+        return Response(feedback)
 
 
 class DocumentDownloadView(APIView):

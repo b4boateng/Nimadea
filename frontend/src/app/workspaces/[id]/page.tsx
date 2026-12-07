@@ -30,10 +30,12 @@ import {
   CheckCheck,
   Menu,
   X,
+  ListChecks,
 } from "lucide-react";
 
+import { QuizCard, QuizSetup, type Difficulty, type QuizData } from "@/components/Quiz";
 import WorkspaceStudyTimer from "@/components/WorkspaceStudyTimer";
-import { authFetch, getAuthToken } from "@/lib/api";
+import { authFetch, errorMessage, getAuthToken } from "@/lib/api";
 
 /* =========================================================
    TYPES
@@ -43,6 +45,7 @@ type Message = {
   role: "user" | "ai";
   content: string;
   sources?: SourceType[];
+  quiz?: QuizData;
 };
 
 type SourceType = {
@@ -162,6 +165,12 @@ export default function WorkspaceChatPage({
   const [input, setInput] = useState("");
 
   const [isTyping, setIsTyping] =
+    useState(false);
+
+  const [quizOpen, setQuizOpen] =
+    useState(false);
+
+  const [generatingQuiz, setGeneratingQuiz] =
     useState(false);
 
   const [mode, setMode] =
@@ -293,7 +302,7 @@ export default function WorkspaceChatPage({
     chatEndRef.current?.scrollIntoView({
       behavior: "smooth",
     });
-  }, [messages, isTyping]);
+  }, [messages, isTyping, generatingQuiz]);
 
   /* =======================================================
      DOCUMENT SELECTION
@@ -472,7 +481,8 @@ export default function WorkspaceChatPage({
 
     if (
       !input.trim() ||
-      isTyping
+      isTyping ||
+      generatingQuiz
     ) {
       return;
     }
@@ -602,6 +612,52 @@ export default function WorkspaceChatPage({
       );
     } finally {
       setIsTyping(false);
+    }
+  };
+
+  /* =======================================================
+     GENERATE QUIZ
+  ======================================================= */
+
+  const handleGenerateQuiz = async (
+    difficulty: Difficulty,
+    count: number,
+    hideAnswers: boolean
+  ) => {
+    setGeneratingQuiz(true);
+
+    const reply = (message: Omit<Message, "role">) =>
+      setMessages((previous) => [...previous, { role: "ai", ...message }]);
+
+    try {
+      const res = await authFetch("/api/quiz/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspace_id: Number(workspaceId),
+          document_ids: selectedDocIds,
+          difficulty,
+          count,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+
+      if (res.ok && data?.questions) {
+        reply({
+          content: "",
+          quiz: { difficulty, hideAnswers, questions: data.questions },
+        });
+        setQuizOpen(false);
+      } else {
+        reply({
+          content: errorMessage(data, `The server returned an error (${res.status}).`),
+        });
+      }
+    } catch (error) {
+      console.error("Quiz error:", error);
+      reply({ content: "Error connecting to backend AI service." });
+    } finally {
+      setGeneratingQuiz(false);
     }
   };
 
@@ -1048,7 +1104,11 @@ export default function WorkspaceChatPage({
                     }`}
                   >
 
-                    {isUser ? (
+                    {message.quiz ? (
+
+                      <QuizCard quiz={message.quiz} />
+
+                    ) : isUser ? (
 
                       <div className="whitespace-pre-wrap break-words">
                         {message.content}
@@ -1112,6 +1172,17 @@ export default function WorkspaceChatPage({
 
           )}
 
+          {generatingQuiz && (
+            <div className="workspace-typing flex items-start gap-3 max-w-3xl">
+              <div className="workspace-ai-avatar w-8 h-8 rounded-full text-white flex items-center justify-center shrink-0">
+                <Bot size={16} />
+              </div>
+              <div className="p-4 rounded-2xl bg-appGray border border-slate-700/60 text-slate-400 text-sm animate-pulse rounded-tl-none">
+                Writing quiz questions from your documents. This can take a minute...
+              </div>
+            </div>
+          )}
+
           <div ref={chatEndRef} />
 
         </div>
@@ -1168,7 +1239,25 @@ export default function WorkspaceChatPage({
 
             </div>
 
+            <button
+              type="button"
+              className="quiz-toggle"
+              onClick={() => setQuizOpen((open) => !open)}
+              aria-expanded={quizOpen}
+            >
+              <ListChecks size={14} />
+              Generate quiz
+            </button>
+
           </div>
+
+          {quizOpen && (
+            <QuizSetup
+              disabled={selectedDocIds.length === 0}
+              generating={generatingQuiz}
+              onGenerate={handleGenerateQuiz}
+            />
+          )}
 
           {/* -----------------------------------------------
               CHAT FORM
@@ -1190,13 +1279,15 @@ export default function WorkspaceChatPage({
                 )
               }
               placeholder={
-                selectedDocIds.length ===
-                0
-                  ? "Select documents in the sidebar to begin chatting..."
-                  : "Ask a question..."
+                generatingQuiz
+                  ? "Generating your quiz..."
+                  : selectedDocIds.length === 0
+                    ? "Select documents in the sidebar to begin chatting..."
+                    : "Ask a question..."
               }
               disabled={
                 isTyping ||
+                generatingQuiz ||
                 selectedDocIds.length ===
                   0
               }
@@ -1208,6 +1299,7 @@ export default function WorkspaceChatPage({
               disabled={
                 !input.trim() ||
                 isTyping ||
+                generatingQuiz ||
                 selectedDocIds.length ===
                   0
               }
