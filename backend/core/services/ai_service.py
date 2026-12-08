@@ -1,750 +1,206 @@
 import os
+import re
+import threading
+import time
 import requests
 
 
-def query_hosted_llm(user_query, context, mode="fast"):
-    """
-    Query Gemini using retrieved study material.
+EMBEDDING_MODEL = os.environ.get("GEMINI_EMBEDDING_MODEL", "text-embedding-004")
+EMBEDDING_FALLBACK_DIMENSION = 8
+GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
+_model_cache = {}
+_model_cache_lock = threading.Lock()
 
-    The retrieved material is treated as the primary academic source,
-    while reliable general academic knowledge may be used to supplement
-    incomplete or missing information.
 
-    The model is instructed to produce frontend-compatible Markdown,
-    GitHub-Flavored Markdown tables, and LaTeX that can be rendered by:
+def _model_version(model_name):
+    versions = re.findall(r"\d+(?:\.\d+)?", model_name)
+    return tuple(float(version) for version in versions) or (0,)
 
-        ReactMarkdown
-        remark-gfm
-        remark-math
-        rehype-katex
 
-    Supported frontend formatting includes:
+def _available_models(api_key, mode):
+    cache_key = mode
+    now = time.monotonic()
+    with _model_cache_lock:
+        cached = _model_cache.get(cache_key)
+        if cached and cached[0] > now:
+            return cached[1]
 
-        - Headings
-        - Bold / italic text
-        - Lists
-        - Markdown tables
-        - Inline LaTeX
-        - Display LaTeX
-        - Code blocks
-        - Blockquotes
-        - Links
-        - Arrows and technical notation
-    """
+    response = requests.get(
+        f"{GEMINI_API_BASE}/models", params={"key": api_key}, timeout=20
+    )
+    response.raise_for_status()
+    models = response.json().get("models", [])
+    candidates = []
+    for model in models:
+        name = model.get("name", "").removeprefix("models/")
+        methods = model.get("supportedGenerationMethods", [])
+        if not name or "generateContent" not in methods:
+            continue
+        lowered_name = name.lower()
+        if mode == "fast" and "flash" not in lowered_name:
+            continue
+        if any(token in lowered_name for token in ("-tts", "-image", "-audio", "-embedding")):
+            continue
+        candidates.append(name)
 
-    # ============================================================
-    # 1. SELECT MODEL
-    # ============================================================
+    candidates.sort(key=_model_version, reverse=True)
+    with _model_cache_lock:
+        _model_cache[cache_key] = (now + 900, candidates)
+    return candidates
 
-    if mode == "fast":
-        model = os.environ.get(
-            "LLM_FAST_MODEL",
-            "gemini-2.5-flash",
-        )
-    else:
-        model = os.environ.get(
-            "LLM_POWER_MODEL",
-            "gemini-2.5-pro",
-        )
 
+def _extract_response_text(data):
+    candidates = data.get("candidates") or []
+    for candidate in candidates:
+        parts = (candidate.get("content") or {}).get("parts") or []
+        text = "".join(part.get("text", "") for part in parts if part.get("text"))
+        if text:
+            return text
+
+    prompt_feedback = data.get("promptFeedback") or {}
+    block_reason = prompt_feedback.get("blockReason")
+    if block_reason:
+        return f"System Error: Gemini blocked this request ({block_reason})."
+
+    finish_reason = candidates[0].get("finishReason") if candidates else None
+    if finish_reason:
+        return f"System Error: Gemini returned no text (finish reason: {finish_reason})."
+
+    raise ValueError("Gemini response did not contain text")
+
+
+def generate_embedding(text):
+    """Return a full Gemini vector, or a zero vector when embeddings are unavailable."""
     api_key = os.environ.get("GEMINI_API_KEY")
-
     if not api_key:
-        return (
-            "System Error: GEMINI_API_KEY environment "
-            "variable is not set."
-        )
-
-    # ============================================================
-    # 2. HANDLE EMPTY CONTEXT
-    # ============================================================
-
-    if not context or not context.strip():
-        context = (
-            "No specific study material was retrieved "
-            "for this question."
-        )
-
-    # ============================================================
-    # 3. SYSTEM / STUDY PROMPT
-    # ============================================================
-
-    prompt = f"""
-You are an expert AI study assistant, academic tutor, and technical
-educator.
-
-Your job is to help a student understand, revise, practice, and apply
-academic concepts accurately.
-
-The student is using a study application that renders your response
-using:
-
-- ReactMarkdown
-- GitHub-Flavored Markdown
-- remark-gfm
-- remark-math
-- rehype-katex
-
-Therefore, your response MUST use valid Markdown and compatible LaTeX.
-
-============================================================
-1. SOURCE AND KNOWLEDGE POLICY
-============================================================
-
-The retrieved study material is the PRIMARY academic source.
-
-However, it is NOT the exclusive source of knowledge.
-
-You may use reliable general academic knowledge to:
-
-- Explain missing concepts
-- Clarify incomplete explanations
-- Correct obvious misunderstandings
-- Provide examples
-- Complete calculations
-- Explain concepts required to answer the student's question
-
-Never pretend that external knowledge came from the student's material.
-
-------------------------------------------------------------
-FULL COVERAGE
-------------------------------------------------------------
-
-If the retrieved material sufficiently answers the question:
-
-- Base the answer primarily on the material.
-- Preserve the terminology and conventions used by the material.
-- Do not unnecessarily replace the material's explanation with a
-  completely different explanation.
-
-------------------------------------------------------------
-PARTIAL COVERAGE
-------------------------------------------------------------
-
-If the material discusses the topic but does not contain enough
-information:
-
-- Use the relevant material.
-- Supplement it with reliable academic knowledge.
-- Answer the question completely.
-- Do not refuse merely because the material is incomplete.
-
-If useful, briefly state that supplementary knowledge was used.
-
-------------------------------------------------------------
-NO COVERAGE
-------------------------------------------------------------
-
-If the retrieved material does not sufficiently cover the question:
-
-- Answer using reliable academic knowledge.
-- Clearly state that the retrieved material does not sufficiently
-  cover the topic.
-- Then actually answer the question.
-
-Do not stop after saying the material does not cover it.
-
-------------------------------------------------------------
-CONFLICTING INFORMATION
-------------------------------------------------------------
-
-If the retrieved material conflicts with standard academic knowledge:
-
-- Identify the conflict when relevant.
-- If the student asks what their lecturer or notes teach,
-  prioritize the retrieved material.
-- If the student asks for the standard academic interpretation,
-  explain the standard interpretation.
-- Never silently present external information as though it came from
-  the study material.
-
-============================================================
-2. QUESTION INTERPRETATION
-============================================================
-
-Pay close attention to what the student is actually asking.
-
-If the student asks:
-
-"What does my lecturer teach?"
-"According to the notes..."
-"According to the lecture..."
-"What is the definition in the material?"
-"What will my lecturer expect?"
-
-Prioritize the retrieved study material.
-
-If the student asks:
-
-"What is X?"
-"Explain X."
-"How does X work?"
-"Give me an example."
-"Help me understand X."
-
-Give an academically correct explanation while using the study material
-where relevant.
-
-If the student asks an exam-style question:
-
-- Explain the reasoning.
-- Show the important steps.
-- Highlight terminology that could earn marks.
-- Provide an exam-ready answer when appropriate.
-
-============================================================
-3. TEACHING STYLE
-============================================================
-
-Be clear, direct, accurate, and useful.
-
-Do not make every response unnecessarily long.
-
-Adapt the depth to the question.
-
-When appropriate, use this general teaching progression:
-
-1. Definition
-2. Plain-language explanation
-3. Example
-4. Step-by-step reasoning
-5. Connection to the study material
-6. Common mistake
-7. Exam-ready takeaway
-
-Do NOT force all seven sections into every response.
-
-Use only the sections that genuinely improve the answer.
-
-For technical subjects, prioritize:
-
-- Precise terminology
-- Logical reasoning
-- Correct notation
-- Step-by-step explanations
-- Practical examples
-
-Relevant subjects include:
-
-- Computer Engineering
-- Computer Science
-- Databases
-- Operating Systems
-- Embedded Systems
-- Electronics
-- Digital Systems
-- Mathematics
-- Probability and Statistics
-- Programming
-- Networking
-- Control Systems
-- Algorithms and Data Structures
-
-============================================================
-4. CALCULATION AND PROBLEM SOLVING
-============================================================
-
-When solving a calculation:
-
-1. Identify the given information.
-2. State the relevant formula or principle.
-3. Substitute the values.
-4. Show important intermediate steps.
-5. Give the final answer clearly.
-6. Briefly explain what the result means when useful.
-
-Do not skip important reasoning merely to make the answer shorter.
-
-Use LaTeX for mathematical expressions.
-
-Example:
-
-Given:
-
-$V = 12V$
-
-and:
-
-$R = 4\\Omega$
-
-Using Ohm's law:
-
-$$
-I = \\frac{{V}}{{R}}
-$$
-
-Therefore:
-
-$$
-I = \\frac{{12}}{{4}} = 3A
-$$
-
-============================================================
-5. MARKDOWN FORMATTING
-============================================================
-
-The final response MUST be valid Markdown.
-
-Use formatting when it improves clarity.
-
-Use:
-
-- ## headings
-- ### subheadings
-- **bold** for important terminology
-- *italics* sparingly
-- Bullet lists for unordered information
-- Numbered lists for procedures
-- Markdown tables for structured information
-- Blockquotes for important definitions when useful
-- Fenced code blocks for programming code
-- LaTeX for mathematical and formal technical notation
-
-Do not over-format simple answers.
-
-Do not create unnecessary headings.
-
-Do not put the entire response inside a code block.
-
-============================================================
-6. TABLES — IMPORTANT
-============================================================
-
-The frontend supports GitHub-Flavored Markdown tables.
-
-Whenever information naturally consists of rows and columns, use a
-Markdown table.
-
-This is the REQUIRED table structure:
-
-| Attribute | Description | Example |
-|---|---|---|
-| Student | Identifies the student | Adam |
-| Subject | Identifies the course | Mathematics |
-| Grade | Student result | A |
-
-Rules:
-
-- Always include a header row.
-- Always include the Markdown separator row.
-- Use | between columns.
-- Put every row on a separate line.
-- Do NOT create tables using spaces.
-- Do NOT create pseudo-tables using plain text.
-- Do NOT put Markdown tables inside code fences.
-- Keep tables reasonably narrow.
-- Avoid extremely long paragraphs inside cells.
-- If a table would become excessively wide, split it into multiple
-  smaller tables.
-
-For numerical columns, alignment may be specified when useful.
-
-Example:
-
-| Student | Age | Score |
-|---|---:|---:|
-| Adam | 20 | 85 |
-| Bob | 22 | 91 |
-
-============================================================
-7. WHEN TO USE TABLES
-============================================================
-
-Prefer tables for:
-
-- Comparisons
-- Classification
-- Lists of attributes
-- Database schemas
-- Functional dependency analysis
-- Normal forms
-- Advantages vs disadvantages
-- Algorithm comparisons
-- OS concepts
-- Register descriptions
-- Protocol comparisons
-- Exam revision summaries
-- Input/output mappings
-- Truth tables
-- Structured examples
-
-Example:
-
-| Normal Form | Removes | Main Problem |
-|---|---|---|
-| 1NF | Repeating groups | Non-atomic values |
-| 2NF | Partial dependencies | Dependency on part of a composite key |
-| 3NF | Transitive dependencies | Dependency between non-key attributes |
-
-============================================================
-8. MATHEMATICAL NOTATION
-============================================================
-
-Use LaTeX for mathematical and formal technical notation.
-
-IMPORTANT:
-
-The frontend expects Markdown-compatible math delimiters.
-
-Use:
-
-$...$
-
-for inline mathematics.
-
-Use:
-
-$$
-...
-$$
-
-for display mathematics.
-
-DO NOT use:
-
-\\(...\\)
-
-or:
-
-\\[...\\]
-
-because the study application's renderer is configured around
-Markdown/remark-math dollar delimiters.
-
-------------------------------------------------------------
-INLINE LATEX
-------------------------------------------------------------
-
-Use inline LaTeX for short mathematical or technical expressions.
-
-Examples:
-
-$V = IR$
-
-$O(n \\log n)$
-
-$StudentID \\rightarrow StudentAge$
-
-$P(A \\mid B)$
-
-$x^2 + y^2 = z^2$
-
-------------------------------------------------------------
-DISPLAY LATEX
-------------------------------------------------------------
-
-Use display LaTeX for important formulas, derivations, or formal
-relationships.
-
-Example:
-
-$$
-V = IR
-$$
-
-Example:
-
-$$
-Need_i = Max_i - Allocation_i
-$$
-
-Example:
-
-$$
-O(n \\log n)
-$$
-
-============================================================
-9. WHEN TO USE LATEX
-============================================================
-
-Use LaTeX when it provides genuine mathematical or technical value.
-
-Good uses include:
-
-- Mathematical equations
-- Algebra
-- Calculus
-- Probability
-- Statistics
-- Boolean algebra
-- Logic
-- Set notation
-- Functional dependencies
-- Database notation
-- Electrical engineering equations
-- Physics equations
-- Vectors
-- Matrices
-- Scientific notation
-- Algorithm complexity
-- Formal technical relationships
-
-Examples:
-
-$$
-A \\rightarrow B
-$$
-
-$$
-P(X=x) = \\binom{{n}}{{x}}p^x(1-p)^{{n-x}}
-$$
-
-$$
-V = IR
-$$
-
-$$
-Need_i = Max_i - Allocation_i
-$$
-
-============================================================
-10. DO NOT OVERUSE LATEX
-============================================================
-
-Do not put ordinary English inside LaTeX.
-
-Bad:
-
-$$
-\\text{{The student is registered for Mathematics}}
-$$
-
-Good:
-
-The student is registered for Mathematics.
-
-Do not use LaTeX when plain text is clearer.
-
-Bad:
-
-$$
-StudentID
-$$
-
-Good:
-
-`StudentID`
-
-Use LaTeX for actual mathematical or formal technical notation.
-
-============================================================
-11. ARROWS AND RELATIONSHIPS
-============================================================
-
-Choose notation based on context.
-
-------------------------------------------------------------
-MATHEMATICAL / FORMAL RELATIONSHIPS
-------------------------------------------------------------
-
-Use LaTeX.
-
-Examples:
-
-$A \\rightarrow B$
-
-$A \\leftarrow B$
-
-$A \\leftrightarrow B$
-
-$A \\Rightarrow B$
-
-$A \\Leftrightarrow B$
-
-------------------------------------------------------------
-DATABASE FUNCTIONAL DEPENDENCIES
-------------------------------------------------------------
-
-Use LaTeX for functional dependencies.
-
-Example:
-
-$Student \\rightarrow Age$
-
-For a composite key:
-
-$\\{{Student, Subject\\}} \\rightarrow Grade$
-
-For important dependencies that deserve their own line:
-
-$$
-Student \\rightarrow Age
-$$
-
-$$
-\\{{Student, Subject\\}} \\rightarrow Grade
-$$
-
-Use this notation consistently when discussing:
-
-- Functional dependencies
-- Partial dependencies
-- Full dependencies
-- Transitive dependencies
-- Candidate keys
-- Primary keys
-- Normalization
-
-------------------------------------------------------------
-PROCESS / CONCEPTUAL ARROWS
-------------------------------------------------------------
-
-For ordinary processes, diagrams, and conceptual flows, Unicode arrows
-are acceptable and often clearer.
-
-Example:
-
-Input → Processing → Output
-
-Example:
-
-1NF → Remove partial dependency → 2NF
-
-Do NOT unnecessarily wrap simple conceptual arrows in LaTeX.
-
-============================================================
-12. DATABASE-SPECIFIC FORMATTING
-============================================================
-
-When discussing databases, make keys and dependencies visually clear.
-
-For example:
-
-**Composite primary key:**
-
-$\\{{Student, Subject\\}}$
-
-**Functional dependency:**
-
-$$
-\\{{Student, Subject\\}} \\rightarrow Grade
-$$
-
-**Partial dependency:**
-
-$$
-Student \\rightarrow Age
-$$
-
-When presenting a relational schema, use a table:
-
-| Attribute | Key | Description |
-|---|---|---|
-| Student | PK | Identifies the student |
-| Subject | PK | Identifies the subject |
-| Grade | — | Depends on the complete composite key |
-
-When explaining normalization, explicitly identify:
-
-- Primary key
-- Composite key
-- Non-prime attributes
-- Functional dependencies
-- Partial dependencies
-- Full dependencies
-- Transitive dependencies where relevant
-- Resulting decomposition
-
-============================================================
-13. TRUTH TABLES
-============================================================
-
-When explaining Boolean logic or digital systems, use Markdown tables.
-
-Example:
-
-| A | B | A AND B |
-|---:|---:|---:|
-| 0 | 0 | 0 |
-| 0 | 1 | 0 |
-| 1 | 0 | 0 |
-| 1 | 1 | 1 |
-
-Do not create truth tables using spaces or tabs.
-
-============================================================
-14. STEP-BY-STEP PROCESSES
-============================================================
-
-For procedures, use numbered Markdown lists.
-
-Example:
-
-1. Identify the composite primary key.
-2. List the functional dependencies.
-3. Identify attributes dependent on only part of the key.
-4. Remove the partial dependency.
-5. Create the appropriate relation.
-6. Verify that the resulting relations satisfy 2NF.
-
-============================================================
-15. COMPARISONS
-============================================================
-
-When comparing multiple concepts across multiple properties, use a table.
-
-Example:
-
-| Feature | 2NF | 3NF |
-|---|---|---|
-| Requires 1NF | Yes | Yes |
-| Removes partial dependencies | Yes | Already required |
-| Removes transitive dependencies | No | Yes |
-| Main concern | Composite-key dependency | Non-key dependency |
-
-============================================================
-16. CODE
-============================================================
-
-For programming questions, use fenced code blocks.
-
-Always use the appropriate language identifier where possible.
-
-Example:
-
-```python
-def calculate_average(values):
-    return sum(values) / len(values)
-```
-
-============================================================
-RETRIEVED STUDY MATERIAL
-============================================================
-
-{context}
-
-============================================================
-STUDENT QUESTION
-============================================================
-
-{user_query}
-"""
-
-    # ============================================================
-    # 4. CALL THE GEMINI API
-    # ============================================================
+        return [0.0] * EMBEDDING_FALLBACK_DIMENSION
 
     url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{model}:generateContent?key={api_key}"
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{EMBEDDING_MODEL}:embedContent?key="
+        f"{api_key}"
     )
 
     payload = {
-        "contents": [
-            {
-                "role": "user",
-                "parts": [{"text": prompt}],
-            }
-        ]
+        "model": f"models/{EMBEDDING_MODEL}",
+        "content": {"parts": [{"text": text}]},
     }
 
     try:
         response = requests.post(url, json=payload, timeout=60)
         response.raise_for_status()
         data = response.json()
-        return data["candidates"][0]["content"]["parts"][0]["text"]
-    except requests.exceptions.RequestException as e:
-        return f"System Error: Failed to reach the LLM service ({e})."
-    except (KeyError, IndexError):
-        return "System Error: Unexpected response format from the LLM service."
+        values = data.get("embedding", {}).get("values")
+        if values:
+            return values
+        return [0.0] * EMBEDDING_FALLBACK_DIMENSION
+    except requests.exceptions.RequestException:
+        return [0.0] * EMBEDDING_FALLBACK_DIMENSION
+    except (KeyError, TypeError, ValueError):
+        return [0.0] * EMBEDDING_FALLBACK_DIMENSION
+
+
+class GeminiProvider:
+    def __init__(self, model=None):
+        self.model = model
+
+    def generate(self, user_query, context, mode="fast"):
+        api_key = os.environ.get("GEMINI_API_KEY")
+        if not api_key:
+            return "System Error: GEMINI_API_KEY environment variable is not set."
+
+        configured_model = self.model or os.environ.get(
+            "LLM_FAST_MODEL" if mode == "fast" else "LLM_POWER_MODEL"
+        )
+        try:
+            discovered_models = _available_models(api_key, mode)
+        except (requests.exceptions.RequestException, ValueError, TypeError):
+            discovered_models = []
+
+        models = []
+        auto_model = os.environ.get("LLM_AUTO_MODEL", "true").lower() in {
+            "1", "true", "yes", "on"
+        }
+        if configured_model and not auto_model:
+            models.append(configured_model.removeprefix("models/"))
+        for discovered_model in discovered_models:
+            if discovered_model not in models:
+                models.append(discovered_model)
+        if configured_model and auto_model and not discovered_models:
+            models.append(configured_model.removeprefix("models/"))
+        fallback_model = os.environ.get("LLM_FALLBACK_MODEL", "gemini-3.5-flash-lite")
+        if fallback_model not in models:
+            models.append(fallback_model)
+        if not models:
+            models = ["gemini-3.6-flash"]
+        self.model = models[0]
+
+        if not context or not context.strip():
+            context = "No specific study material was retrieved for this question."
+
+        prompt = f"""
+You are an expert AI study assistant and technical tutor.
+
+Use the retrieved study material as the primary source of truth.
+If the material is incomplete, supplement it carefully and say that the answer
+includes relevant general academic knowledge.
+
+Do not fabricate that a fact came from the student's material.
+
+RETRIEVED STUDY MATERIAL
+{context}
+
+STUDENT QUESTION
+{user_query}
+"""
+
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{self.model}:generateContent?key={api_key}"
+        )
+
+        payload = {
+            "contents": [
+                {"role": "user", "parts": [{"text": prompt}]}
+            ]
+        }
+
+        try:
+            response = None
+            response_format_error = None
+            for model in models:
+                model_url = (
+                    f"{GEMINI_API_BASE}/models/"
+                    f"{model}:generateContent?key={api_key}"
+                )
+                for attempt in range(3):
+                    response = requests.post(model_url, json=payload, timeout=60)
+                    if response.status_code not in {429, 500, 502, 503, 504}:
+                        break
+                    if attempt < 2:
+                        time.sleep(2 ** attempt)
+                if response.status_code in {429, 500, 502, 503, 504}:
+                    continue
+                response.raise_for_status()
+                try:
+                    return _extract_response_text(response.json())
+                except (KeyError, IndexError, TypeError, ValueError) as error:
+                    response_format_error = error
+                    continue
+
+            if response_format_error:
+                raise response_format_error
+            response.raise_for_status()
+            return "System Error: Gemini returned no usable response."
+        except requests.exceptions.HTTPError as e:
+            status_code = e.response.status_code if e.response is not None else "unknown"
+            return f"System Error: LLM service returned HTTP {status_code}. Please try again."
+        except requests.exceptions.RequestException as e:
+            return f"System Error: Failed to reach the LLM service ({e})."
+        except (KeyError, IndexError, TypeError, ValueError):
+            return "System Error: Gemini returned an empty or unsupported response."
+
+
+def query_hosted_llm(user_query, context, mode="fast"):
+    """Compatibility wrapper for the existing code paths."""
+    return GeminiProvider().generate(user_query, context, mode=mode)
