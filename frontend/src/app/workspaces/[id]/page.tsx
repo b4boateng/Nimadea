@@ -31,8 +31,11 @@ import {
   Menu,
   X,
   ListChecks,
+  Layers,
+  Eraser,
 } from "lucide-react";
 
+import { FlashcardDeck, FlashcardSetup, type FlashcardData } from "@/components/Flashcards";
 import { QuizCard, QuizSetup, type Difficulty, type QuizData } from "@/components/Quiz";
 import WorkspaceStudyTimer from "@/components/WorkspaceStudyTimer";
 import { authFetch, errorMessage, getAuthToken } from "@/lib/api";
@@ -46,6 +49,13 @@ type Message = {
   content: string;
   sources?: SourceType[];
   quiz?: QuizData;
+  flashcards?: FlashcardData;
+};
+
+const GREETING: Message = {
+  role: "ai",
+  content:
+    "Hello! Upload or check the documents in the sidebar that you would like me to reference, then ask your question.",
 };
 
 type SourceType = {
@@ -154,13 +164,7 @@ export default function WorkspaceChatPage({
   const [loadingWorkspace, setLoadingWorkspace] =
     useState(true);
 
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      role: "ai",
-      content:
-        "Hello! Upload or check the documents in the sidebar that you would like me to reference, then ask your question.",
-    },
-  ]);
+  const [messages, setMessages] = useState<Message[]>([GREETING]);
 
   const [input, setInput] = useState("");
 
@@ -171,6 +175,12 @@ export default function WorkspaceChatPage({
     useState(false);
 
   const [generatingQuiz, setGeneratingQuiz] =
+    useState(false);
+
+  const [flashcardsOpen, setFlashcardsOpen] =
+    useState(false);
+
+  const [generatingCards, setGeneratingCards] =
     useState(false);
 
   const [mode, setMode] =
@@ -302,6 +312,58 @@ export default function WorkspaceChatPage({
   }, [fetchWorkspace, router]);
 
   /* =======================================================
+     CHAT HISTORY
+  ======================================================= */
+
+  useEffect(() => {
+    if (!getAuthToken()) return;
+    let cancelled = false;
+
+    async function loadHistory() {
+      try {
+        const res = await authFetch(`/api/workspaces/${workspaceId}/messages/`);
+        const history = await res.json().catch(() => null);
+        if (!cancelled && res.ok && Array.isArray(history) && history.length > 0) {
+          setMessages([
+            GREETING,
+            ...history.map((item: Message) => ({
+              role: item.role,
+              content: item.content || "",
+              sources: item.sources || undefined,
+              quiz: item.quiz || undefined,
+              flashcards: item.flashcards || undefined,
+            })),
+          ]);
+        }
+      } catch (error) {
+        // The chat still works without its history.
+        console.error("Chat history error:", error);
+      }
+    }
+
+    loadHistory();
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceId]);
+
+  const handleClearChat = async () => {
+    if (!window.confirm("Clear this notebook's chat, quizzes and flashcards? This can't be undone.")) return;
+    try {
+      const res = await authFetch(`/api/workspaces/${workspaceId}/messages/`, { method: "DELETE" });
+      if (res.ok) {
+        setMessages([GREETING]);
+        showToast("Chat cleared.", "success");
+      } else {
+        showToast("We couldn't clear the chat. Please try again.", "error");
+      }
+    } catch (error) {
+      console.error("Clear chat error:", error);
+      showToast("We couldn't connect. Check your internet connection and try again.", "error");
+    }
+  };
+
+  /* =======================================================
      AUTO-SCROLL CHAT
   ======================================================= */
 
@@ -309,7 +371,7 @@ export default function WorkspaceChatPage({
     chatEndRef.current?.scrollIntoView({
       behavior: "smooth",
     });
-  }, [messages, isTyping, generatingQuiz]);
+  }, [messages, isTyping, generatingQuiz, generatingCards]);
 
   /* =======================================================
      DOCUMENT SELECTION
@@ -645,6 +707,7 @@ export default function WorkspaceChatPage({
           document_ids: selectedDocIds,
           difficulty,
           count,
+          hide_answers: hideAnswers,
         }),
       });
       const data = await res.json().catch(() => null);
@@ -665,6 +728,42 @@ export default function WorkspaceChatPage({
       reply({ content: "We couldn't connect. Check your internet connection and try again." });
     } finally {
       setGeneratingQuiz(false);
+    }
+  };
+
+  /* =======================================================
+     GENERATE FLASHCARDS
+  ======================================================= */
+
+  const handleGenerateFlashcards = async (count: number) => {
+    setGeneratingCards(true);
+
+    const reply = (message: Omit<Message, "role">) =>
+      setMessages((previous) => [...previous, { role: "ai", ...message }]);
+
+    try {
+      const res = await authFetch("/api/flashcards/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspace_id: Number(workspaceId),
+          document_ids: selectedDocIds,
+          count,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+
+      if (res.ok && data?.cards) {
+        reply({ content: "", flashcards: { cards: data.cards } });
+        setFlashcardsOpen(false);
+      } else {
+        reply({ content: errorMessage(data, "Something went wrong. Please try again.") });
+      }
+    } catch (error) {
+      console.error("Flashcard error:", error);
+      reply({ content: "We couldn't connect. Check your internet connection and try again." });
+    } finally {
+      setGeneratingCards(false);
     }
   };
 
@@ -1042,6 +1141,17 @@ export default function WorkspaceChatPage({
 
           <div className="flex items-center gap-3 shrink-0">
 
+            <button
+              type="button"
+              onClick={handleClearChat}
+              disabled={messages.length <= 1 || isTyping || generatingQuiz || generatingCards}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-slate-400 hover:text-slate-200 border border-slate-700 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              title="Clear this notebook's chat history"
+            >
+              <Eraser size={14} />
+              <span className="hidden sm:inline">Clear chat</span>
+            </button>
+
             <WorkspaceStudyTimer
               workspaceId={workspaceId}
               onHoursLogged={
@@ -1114,6 +1224,10 @@ export default function WorkspaceChatPage({
                     {message.quiz ? (
 
                       <QuizCard quiz={message.quiz} />
+
+                    ) : message.flashcards ? (
+
+                      <FlashcardDeck deck={message.flashcards} />
 
                     ) : isUser ? (
 
@@ -1190,6 +1304,17 @@ export default function WorkspaceChatPage({
             </div>
           )}
 
+          {generatingCards && (
+            <div className="workspace-typing flex items-start gap-3 max-w-3xl">
+              <div className="workspace-ai-avatar w-8 h-8 rounded-full text-white flex items-center justify-center shrink-0">
+                <Bot size={16} />
+              </div>
+              <div className="p-4 rounded-2xl bg-appGray border border-slate-700/60 text-slate-400 text-sm animate-pulse rounded-tl-none">
+                Writing flashcards from your documents. This can take a minute...
+              </div>
+            </div>
+          )}
+
           <div ref={chatEndRef} />
 
         </div>
@@ -1249,11 +1374,21 @@ export default function WorkspaceChatPage({
             <button
               type="button"
               className="quiz-toggle"
-              onClick={() => setQuizOpen((open) => !open)}
+              onClick={() => { setQuizOpen((open) => !open); setFlashcardsOpen(false); }}
               aria-expanded={quizOpen}
             >
               <ListChecks size={14} />
               Generate quiz
+            </button>
+
+            <button
+              type="button"
+              className="quiz-toggle"
+              onClick={() => { setFlashcardsOpen((open) => !open); setQuizOpen(false); }}
+              aria-expanded={flashcardsOpen}
+            >
+              <Layers size={14} />
+              Flashcards
             </button>
 
           </div>
@@ -1263,6 +1398,14 @@ export default function WorkspaceChatPage({
               disabled={selectedDocIds.length === 0}
               generating={generatingQuiz}
               onGenerate={handleGenerateQuiz}
+            />
+          )}
+
+          {flashcardsOpen && (
+            <FlashcardSetup
+              disabled={selectedDocIds.length === 0}
+              generating={generatingCards}
+              onGenerate={handleGenerateFlashcards}
             />
           )}
 
@@ -1288,13 +1431,16 @@ export default function WorkspaceChatPage({
               placeholder={
                 generatingQuiz
                   ? "Generating your quiz..."
-                  : selectedDocIds.length === 0
+                  : generatingCards
+                    ? "Generating your flashcards..."
+                    : selectedDocIds.length === 0
                     ? "Select documents in the sidebar to begin chatting..."
                     : "Ask a question..."
               }
               disabled={
                 isTyping ||
                 generatingQuiz ||
+                generatingCards ||
                 selectedDocIds.length ===
                   0
               }
@@ -1307,6 +1453,7 @@ export default function WorkspaceChatPage({
                 !input.trim() ||
                 isTyping ||
                 generatingQuiz ||
+                generatingCards ||
                 selectedDocIds.length ===
                   0
               }

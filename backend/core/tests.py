@@ -15,6 +15,8 @@ from rest_framework.test import APIClient
 from core.models import Document, DocumentChunk, Workspace
 from core.services.ai_service import EMBEDDING_MODEL, generate_embedding, query_hosted_llm
 from core.services.indexer import build_document_chunks_for_workspace
+from core.models import ChatMessage
+from core.services.flashcards import validate_cards
 from core.services.quiz import validate_questions
 from core.services.ranker import build_context_from_candidates, hybrid_retrieve_chunks
 
@@ -488,3 +490,145 @@ class QuizTests(TestCase):
 
         self.assertEqual(response.status_code, 502)
         self.assertEqual(empty.status_code, 400)
+
+
+class FlashcardTests(TestCase):
+    TEXT = "The Calvin cycle takes place in the stroma of the chloroplast."
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="carder", password="strong-password-7")
+        self.workspace = Workspace.objects.create(name="Biology", owner=self.user)
+        self.document = Document.objects.create(
+            workspace=self.workspace, owner=self.user, title="Plants", extracted_text=self.TEXT
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    def card(self, **changes):
+        return {
+            "front": "Where does the Calvin cycle take place?",
+            "back": "In the stroma of the chloroplast.",
+            "evidence": "takes place in the stroma",
+            **changes,
+        }
+
+    def post(self, **changes):
+        body = {"workspace_id": self.workspace.id, "document_ids": [self.document.id], "count": 1}
+        return self.client.post("/api/flashcards/", {**body, **changes}, format="json")
+
+    def test_ungrounded_blank_and_duplicate_cards_are_dropped(self):
+        items = [
+            self.card(evidence="Mitochondria are the powerhouse of the cell"),
+            self.card(back=" "),
+            self.card(),
+            self.card(back="Duplicate front."),
+        ]
+
+        cards = validate_cards(items, [("Plants", self.TEXT)])
+
+        self.assertEqual(len(cards), 1)
+        self.assertEqual(cards[0]["source"], "Plants")
+
+    def test_cards_are_generated_and_fall_back_to_second_model(self):
+        ok = Mock(status_code=200)
+        ok.json.return_value = {"candidates": [{"content": {"parts": [{"text": json.dumps([self.card()])}]}}]}
+
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),                 patch("core.services.quiz.requests.post", side_effect=[requests.exceptions.Timeout(), ok]) as post:
+            response = self.post()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["cards"][0]["front"], "Where does the Calvin cycle take place?")
+        self.assertEqual(post.call_count, 2)
+        self.assertNotIn("test-key", post.call_args.args[0])
+
+    def test_invalid_requests_and_other_users_documents_are_rejected(self):
+        other = User.objects.create_user(username="other-carder", password="strong-password-6")
+        foreign = Document.objects.create(
+            workspace=Workspace.objects.create(name="Other", owner=other),
+            owner=other, title="Private", extracted_text="Private material.",
+        )
+
+        self.assertEqual(self.post(count=50).status_code, 400)
+        self.assertEqual(self.post(document_ids=[]).status_code, 400)
+        self.assertEqual(self.post(document_ids=[foreign.id]).status_code, 400)
+
+    def test_unusable_replies_are_a_friendly_error(self):
+        ok = Mock(status_code=200)
+        ok.json.return_value = {"candidates": [{"content": {"parts": [{"text": "[]"}]}}]}
+
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),                 patch("core.services.quiz.requests.post", return_value=ok):
+            response = self.post()
+
+        self.assertEqual(response.status_code, 502)
+        self.assertNotIn("Gemini", response.json()["error"])
+
+
+class ChatHistoryTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="historian", password="strong-password-5")
+        self.workspace = Workspace.objects.create(name="History", owner=self.user)
+        self.document = Document.objects.create(
+            workspace=self.workspace, owner=self.user, title="Notes", extracted_text="The mitochondria make ATP."
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+        self.url = f"/api/workspaces/{self.workspace.id}/messages/"
+
+    def ask(self, answer):
+        with patch("core.views.query_hosted_llm", return_value=answer), \
+                patch("core.views.build_document_chunks_for_workspace"), \
+                patch("core.views.hybrid_retrieve_chunks", return_value=[]):
+            return self.client.post("/api/ai-query/", {
+                "query": "What makes ATP?", "workspace_id": self.workspace.id,
+                "document_ids": [self.document.id],
+            }, format="json")
+
+    def test_questions_and_answers_are_kept_in_order(self):
+        self.ask("The mitochondria.")
+
+        history = self.client.get(self.url).json()
+
+        self.assertEqual([item["role"] for item in history], ["user", "ai"])
+        self.assertEqual(history[0]["content"], "What makes ATP?")
+        self.assertEqual(history[1]["content"], "The mitochondria.")
+
+    def test_failed_answers_are_not_kept(self):
+        self.ask("The study assistant is unavailable right now. Please try again later.")
+
+        self.assertEqual(self.client.get(self.url).json(), [])
+
+    def test_quiz_and_flashcard_decks_are_kept(self):
+        quiz = {"candidates": [{"content": {"parts": [{"text": json.dumps([{
+            "question": "What makes ATP?", "options": ["Mitochondria", "Nucleus", "Ribosome", "Wall"],
+            "answer_index": 0, "explanation": "Mitochondria.", "evidence": "The mitochondria make ATP",
+        }])}]}}]}
+        cards = {"candidates": [{"content": {"parts": [{"text": json.dumps([{
+            "front": "What makes ATP?", "back": "Mitochondria.", "evidence": "The mitochondria make ATP",
+        }])}]}}]}
+        ok = Mock(status_code=200)
+        ok.json.side_effect = [quiz, cards]
+
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}), \
+                patch("core.services.quiz.requests.post", return_value=ok):
+            body = {"workspace_id": self.workspace.id, "document_ids": [self.document.id], "count": 1}
+            self.client.post("/api/quiz/", {**body, "difficulty": "easy", "hide_answers": False}, format="json")
+            self.client.post("/api/flashcards/", body, format="json")
+
+        history = self.client.get(self.url).json()
+
+        self.assertFalse(history[0]["quiz"]["hideAnswers"])
+        self.assertEqual(len(history[0]["quiz"]["questions"]), 1)
+        self.assertEqual(history[1]["flashcards"]["cards"][0]["back"], "Mitochondria.")
+
+    def test_history_is_private_and_can_be_cleared(self):
+        self.ask("The mitochondria.")
+        other = User.objects.create_user(username="snoop", password="strong-password-4")
+        snoop = APIClient()
+        snoop.force_authenticate(other)
+
+        self.assertEqual(snoop.get(self.url).status_code, 404)
+        self.assertEqual(snoop.delete(self.url).status_code, 404)
+        self.assertEqual(ChatMessage.objects.count(), 2)
+
+        self.assertEqual(self.client.delete(self.url).status_code, 204)
+        self.assertEqual(self.client.get(self.url).json(), [])

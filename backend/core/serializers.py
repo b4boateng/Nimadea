@@ -6,7 +6,7 @@ from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.encoding import force_str
 from django.utils.http import urlsafe_base64_decode
-from .models import Document, UserProfile, UserSettings, Workspace
+from .models import ChatMessage, Document, UserProfile, UserSettings, Workspace
 
 
 class RegistrationSerializer(serializers.Serializer):
@@ -60,6 +60,12 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
         # Sign out anyone still holding the old API token.
         Token.objects.filter(user=user).delete()
         return user
+
+
+class ChatMessageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ChatMessage
+        fields = ['id', 'role', 'content', 'sources', 'quiz', 'flashcards', 'created_at']
 
 
 class QuizResultSerializer(serializers.Serializer):

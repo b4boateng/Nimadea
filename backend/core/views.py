@@ -13,7 +13,9 @@ from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
-from .models import Workspace, Document, IndexStore, UserProfile, UserSettings
+from .models import ChatMessage, Workspace, Document, IndexStore, UserProfile, UserSettings
+from core.services.ai_service import BUSY_MESSAGE, NO_ANSWER_MESSAGE, UNAVAILABLE_MESSAGE, query_hosted_llm
+from .services.flashcards import generate_flashcards
 from .services.quiz import DIFFICULTY_GUIDES, QuizError, generate_feedback, generate_quiz
 from .serializers import (
     WorkspaceSerializer,
@@ -24,11 +26,41 @@ from .serializers import (
     PasswordResetRequestSerializer,
     PasswordResetConfirmSerializer,
     SettingsSerializer,
+    ChatMessageSerializer,
 )
 
 
 def owned_workspace(request, workspace_id):
     return Workspace.objects.filter(pk=workspace_id, owner=request.user).first()
+
+
+# A failed answer is not worth keeping in the history.
+UNSAVED_REPLIES = {BUSY_MESSAGE, NO_ANSWER_MESSAGE, UNAVAILABLE_MESSAGE}
+CHAT_HISTORY_LIMIT = 200
+
+
+def save_chat(request, workspace, *messages):
+    """Store (role, fields) pairs in the workspace's chat history."""
+    ChatMessage.objects.bulk_create([
+        ChatMessage(workspace=workspace, owner=request.user, role=role, **fields)
+        for role, fields in messages
+    ])
+
+
+class ChatHistoryView(APIView):
+    def get(self, request, pk):
+        workspace = owned_workspace(request, pk)
+        if not workspace:
+            return Response({"error": "We couldn't find that notebook."}, status=status.HTTP_404_NOT_FOUND)
+        recent = list(workspace.chat_messages.filter(owner=request.user).order_by('-id')[:CHAT_HISTORY_LIMIT])
+        return Response(ChatMessageSerializer(reversed(recent), many=True).data)
+
+    def delete(self, request, pk):
+        workspace = owned_workspace(request, pk)
+        if not workspace:
+            return Response({"error": "We couldn't find that notebook."}, status=status.HTTP_404_NOT_FOUND)
+        workspace.chat_messages.filter(owner=request.user).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class RegisterView(APIView):
@@ -123,7 +155,6 @@ class SettingsView(APIView):
 from core.services.loader import extract_text_from_file
 from core.services.indexer import build_chunked_index, build_document_chunks_for_workspace
 from core.services.ranker import build_context_from_candidates, hybrid_retrieve_chunks
-from core.services.ai_service import query_hosted_llm
 
 class WorkspaceListView(APIView):
     def get(self, request):
@@ -323,6 +354,13 @@ class AIQueryView(APIView):
 
         ai_response = query_hosted_llm(query, context, mode=mode)
 
+        if ai_response not in UNSAVED_REPLIES:
+            save_chat(
+                request, workspace,
+                ('user', {'content': query}),
+                ('ai', {'content': ai_response, 'sources': source_metadata}),
+            )
+
         return Response({
             "query": query,
             "ai_response": ai_response,
@@ -365,6 +403,10 @@ class QuizView(APIView):
         except QuizError as error:
             return Response({"error": str(error)}, status=status.HTTP_502_BAD_GATEWAY)
 
+        hide_answers = request.data.get('hide_answers', True) is not False
+        save_chat(request, workspace, ('ai', {
+            'quiz': {'difficulty': difficulty, 'hideAnswers': hide_answers, 'questions': questions},
+        }))
         return Response({"difficulty": difficulty, "questions": questions})
 
 
@@ -380,6 +422,41 @@ class QuizFeedbackView(APIView):
         except QuizError as error:
             return Response({"error": str(error)}, status=status.HTTP_502_BAD_GATEWAY)
         return Response(feedback)
+
+
+class FlashcardView(APIView):
+    def post(self, request):
+        try:
+            workspace_id = int(request.data.get('workspace_id'))
+            count = int(request.data.get('count', 10))
+            document_ids = {int(doc_id) for doc_id in request.data.get('document_ids') or []}
+        except (TypeError, ValueError):
+            return Response({"error": "Something went wrong setting up your flashcards. Please try again."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not 1 <= count <= 20:
+            return Response({"error": "Please choose between 1 and 20 flashcards."}, status=status.HTTP_400_BAD_REQUEST)
+
+        workspace = owned_workspace(request, workspace_id)
+        if not workspace:
+            return Response({"error": "We couldn't find that notebook."}, status=status.HTTP_404_NOT_FOUND)
+
+        if not document_ids:
+            return Response({"error": "Select at least one document."}, status=status.HTTP_400_BAD_REQUEST)
+
+        documents = list(Document.objects.filter(workspace=workspace, owner=request.user, id__in=document_ids))
+        if len(documents) != len(document_ids):
+            return Response(
+                {"error": "Some selected documents are not in this notebook. Please reselect and try again."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            cards = generate_flashcards(documents, count)
+        except QuizError as error:
+            return Response({"error": str(error)}, status=status.HTTP_502_BAD_GATEWAY)
+
+        save_chat(request, workspace, ('ai', {'flashcards': {'cards': cards}}))
+        return Response({"cards": cards})
 
 
 class DocumentDownloadView(APIView):

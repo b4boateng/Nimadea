@@ -115,3 +115,20 @@ class IndexStore(models.Model):
 
     def __str__(self):
         return f"Index Store ({self.updated_at})"
+
+
+class ChatMessage(models.Model):
+    """One entry in a notebook's chat: a message, a quiz or a flashcard deck."""
+    ROLES = [('user', 'User'), ('ai', 'AI')]
+
+    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name='chat_messages')
+    owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name='chat_messages')
+    role = models.CharField(max_length=8, choices=ROLES)
+    content = models.TextField(blank=True, default='')
+    sources = models.JSONField(blank=True, null=True)
+    quiz = models.JSONField(blank=True, null=True)
+    flashcards = models.JSONField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['id']

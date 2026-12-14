@@ -1093,3 +1093,59 @@
 .quiz-feedback button { margin-top: 8px; }
 .quiz-remarks .quiz-feedback ul { list-style: disc; padding-left: 1.2rem; }
 .quiz-remarks .quiz-feedback ul li { margin: 4px 0; }
+
+.flashcard-deck { width: min(36rem, 100%); color: var(--color-appText); }
+
+.flashcard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 12rem;
+  margin-top: 12px;
+  padding: 24px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 14px;
+  background: var(--color-appDark);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.flashcard:hover { border-color: var(--color-brandBlue); }
+
+.flashcard.flipped {
+  border-color: var(--color-successGreen);
+  background: color-mix(in srgb, var(--color-successGreen) 10%, transparent);
+}
+
+.flashcard-label {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+
+.flashcard-text { font-size: 1.05rem; font-weight: 600; line-height: 1.45; }
+.flashcard-hint, .flashcard-source { font-size: 0.74rem; opacity: 0.6; }
+.flashcard-source { font-style: italic; }
+
+.flashcard-actions { display: flex; gap: 8px; }
+
+.flashcard-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  border-radius: 8px;
+  font-size: 0.75rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.flashcard-secondary:hover:not(:disabled) { border-color: var(--color-brandBlue); }
+.flashcard-secondary:disabled { cursor: not-allowed; opacity: 0.4; }
