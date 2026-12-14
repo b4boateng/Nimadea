@@ -866,23 +866,42 @@
   background: rgba(91, 141, 239, 0.1);
 }
 
-.auth-signout {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 9px;
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  border-radius: 8px;
-  color: #9aa7ba;
-  font-size: 0.72rem;
-  font-weight: 650;
-  transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease;
+.account-menu {
+  position: relative;
 }
 
-.auth-signout:hover {
-  border-color: rgba(239, 120, 120, 0.4);
-  background: rgba(239, 120, 120, 0.1);
-  color: #f2a0a0;
+.account-menu-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 160px;
+  padding: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 10px;
+  background: var(--color-appGray);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.28);
+}
+
+.account-menu-panel > * {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 7px;
+  color: var(--color-appText);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-align: left;
+}
+
+.account-menu-panel > *:hover {
+  background: rgba(148, 163, 184, 0.14);
+}
+
+.account-menu-panel > .account-menu-signout:hover {
+  background: rgba(239, 120, 120, 0.12);
+  color: #e26d6d;
 }
 
 .auth-account-link {

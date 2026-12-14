@@ -48,12 +48,12 @@ export default function WorkspacesDashboard() {
         const data = await res.json();
         setWorkspaces(data);
       } else {
-        showToast("Failed to load notebooks (Invalid server response).", "error");
+        showToast("We couldn't load your notebooks. Please try again.", "error");
         console.error("Expected JSON but received:", contentType);
       }
     } catch (err) {
       console.error(err);
-      showToast("Network error connecting to backend.", "error");
+      showToast("We couldn't connect. Check your internet connection and try again.", "error");
     } finally {
       setLoading(false);
     }
@@ -96,7 +96,7 @@ export default function WorkspacesDashboard() {
       }
     } catch (err) {
       console.error(err);
-      showToast("Network error creating notebook.", "error");
+      showToast("We couldn't connect. Check your internet connection and try again.", "error");
     }
   };
 
@@ -121,7 +121,7 @@ export default function WorkspacesDashboard() {
       }
     } catch (err) {
       console.error(err);
-      showToast("Network error deleting notebook.", "error");
+      showToast("We couldn't connect. Check your internet connection and try again.", "error");
     }
   };
 

@@ -302,7 +302,7 @@ class AuthenticationAuthorizationTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn("No extractable text", response.data["error"])
+        self.assertIn("couldn't read any text", response.data["error"])
         self.assertFalse(Document.objects.filter(title="scanned.pdf").exists())
         mock_extractor.assert_called_once()
 
@@ -393,7 +393,7 @@ class GeminiFailoverTests(TestCase):
     def test_all_models_timing_out_returns_readable_error(self):
         answer, _ = self.generate(requests.exceptions.Timeout())
 
-        self.assertEqual(answer, "System Error: Gemini did not respond. Please try again.")
+        self.assertEqual(answer, "The study assistant is unavailable right now. Please try again later.")
 
 class QuizTests(TestCase):
     TEXT = "The Calvin cycle takes place in the stroma of the chloroplast."

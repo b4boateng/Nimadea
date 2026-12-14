@@ -204,6 +204,13 @@ export default function WorkspaceChatPage({
     setStatus({ message, type });
   }, []);
 
+  // Success messages clear themselves; errors stay until replaced.
+  useEffect(() => {
+    if (status?.type !== "success") return;
+    const timer = window.setTimeout(() => setStatus(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+
   /* =======================================================
      FETCH WORKSPACE
   ======================================================= */
@@ -257,7 +264,7 @@ export default function WorkspaceChatPage({
         });
       } else {
         showToast(
-          "Notebook not found or invalid response.",
+          "We couldn't open this notebook. Please try again.",
           "error"
         );
 
@@ -273,7 +280,7 @@ export default function WorkspaceChatPage({
       );
 
       showToast(
-        "Failed to connect to backend server.",
+        "We couldn't connect. Check your internet connection and try again.",
         "error"
       );
     } finally {
@@ -389,7 +396,7 @@ export default function WorkspaceChatPage({
         await fetchWorkspace();
       } else {
         showToast(
-          "File upload failed.",
+          "We couldn't upload that file. Please try again.",
           "error"
         );
       }
@@ -400,7 +407,7 @@ export default function WorkspaceChatPage({
       );
 
       showToast(
-        "Network upload error.",
+        "We couldn't connect. Check your internet connection and try again.",
         "error"
       );
     } finally {
@@ -464,7 +471,7 @@ export default function WorkspaceChatPage({
       );
 
       showToast(
-        "Network error deleting document.",
+        "We couldn't connect. Check your internet connection and try again.",
         "error"
       );
     }
@@ -559,7 +566,7 @@ export default function WorkspaceChatPage({
                 role: "ai",
                 content:
                   data.ai_response ||
-                  "The AI returned an empty response.",
+                  "I couldn't come up with an answer to that. Try rewording your question.",
                 sources: data.sources || [],
               },
             ]
@@ -572,7 +579,7 @@ export default function WorkspaceChatPage({
                 role: "ai",
                 content:
                   data.error ||
-                  "Failed to retrieve an answer.",
+                  "Something went wrong. Please try again.",
               },
             ]
           );
@@ -589,7 +596,7 @@ export default function WorkspaceChatPage({
             {
               role: "ai",
               content:
-                "Server Error: Django returned an invalid response. Check your backend terminal.",
+                "Something went wrong. Please try again.",
             },
           ]
         );
@@ -606,7 +613,7 @@ export default function WorkspaceChatPage({
           {
             role: "ai",
             content:
-              "Error connecting to backend AI service.",
+              "We couldn't connect. Check your internet connection and try again.",
           },
         ]
       );
@@ -650,12 +657,12 @@ export default function WorkspaceChatPage({
         setQuizOpen(false);
       } else {
         reply({
-          content: errorMessage(data, `The server returned an error (${res.status}).`),
+          content: errorMessage(data, "Something went wrong. Please try again."),
         });
       }
     } catch (error) {
       console.error("Quiz error:", error);
-      reply({ content: "Error connecting to backend AI service." });
+      reply({ content: "We couldn't connect. Check your internet connection and try again." });
     } finally {
       setGeneratingQuiz(false);
     }

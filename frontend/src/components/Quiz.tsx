@@ -240,10 +240,10 @@ function PersonalFeedback({ quiz, choices }: { quiz: QuizData; choices: Record<n
         if (response.ok && data?.summary) {
           setFeedback(data);
         } else {
-          setError(errorMessage(data, `The server returned an error (${response.status}).`));
+          setError(errorMessage(data, "Something went wrong. Please try again."));
         }
       } catch {
-        if (!controller.signal.aborted) setError("Could not connect to the backend.");
+        if (!controller.signal.aborted) setError("We couldn't connect. Check your internet connection and try again.");
       }
     }
 

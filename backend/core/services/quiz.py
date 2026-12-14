@@ -157,7 +157,8 @@ def _configured_models():
 def generate_quiz(documents, difficulty, count):
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
-        raise QuizError("GEMINI_API_KEY is not set.")
+        logger.error("GEMINI_API_KEY is not set.")
+        raise QuizError("Quizzes are unavailable right now. Please try again later.")
 
     excerpts = select_excerpts(documents)
     if not excerpts:
@@ -224,7 +225,8 @@ FEEDBACK_SCHEMA = {
 def generate_feedback(difficulty, results):
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
-        raise QuizError("GEMINI_API_KEY is not set.")
+        logger.error("GEMINI_API_KEY is not set.")
+        raise QuizError("Quizzes are unavailable right now. Please try again later.")
 
     marked = [
         {**item, "was_correct": item["your_answer"] == item["correct_answer"]}

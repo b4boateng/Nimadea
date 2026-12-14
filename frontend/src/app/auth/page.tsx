@@ -31,13 +31,13 @@ export default function AuthPage() {
       });
       const data = await response.json().catch(() => null);
       if (!response.ok) {
-        setError(errorMessage(data, `The server returned an error (${response.status}).`));
+        setError(errorMessage(data, "Something went wrong. Please try again."));
         return;
       }
       setAuthToken(data.token);
       router.push("/");
     } catch {
-      setError("Could not connect to the backend.");
+      setError("We couldn't connect. Check your internet connection and try again.");
     } finally {
       setBusy(false);
     }

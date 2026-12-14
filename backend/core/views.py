@@ -144,7 +144,7 @@ class WorkspaceDetailView(APIView):
             workspace = Workspace.objects.get(pk=pk, owner=request.user)
             return Response(WorkspaceSerializer(workspace).data)
         except Workspace.DoesNotExist:
-            return Response({"error": "Workspace not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": "We couldn't find that notebook."}, status=status.HTTP_404_NOT_FOUND)
 
     def patch(self, request, pk):
         """Update studied hours or target hours"""
@@ -156,7 +156,7 @@ class WorkspaceDetailView(APIView):
                 workspace.save()
             return Response(WorkspaceSerializer(workspace).data)
         except Workspace.DoesNotExist:
-            return Response({"error": "Workspace not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": "We couldn't find that notebook."}, status=status.HTTP_404_NOT_FOUND)
 
     def delete(self, request, pk):
         try:
@@ -183,7 +183,7 @@ class WorkspaceDetailView(APIView):
 
             return Response({"message": "Workspace deleted successfully."}, status=status.HTTP_204_NO_CONTENT)
         except Workspace.DoesNotExist:
-            return Response({"error": "Workspace not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": "We couldn't find that notebook."}, status=status.HTTP_404_NOT_FOUND)
 
 class DocumentUploadView(APIView):
     def post(self, request):
@@ -191,11 +191,11 @@ class DocumentUploadView(APIView):
         workspace_id = request.data.get('workspace_id')
 
         if not uploaded_file:
-            return Response({"error": "No file detected."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": "Please choose a file to upload."}, status=status.HTTP_400_BAD_REQUEST)
 
         workspace = owned_workspace(request, workspace_id)
         if not workspace:
-            return Response({"error": "Workspace not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": "We couldn't find that notebook."}, status=status.HTTP_404_NOT_FOUND)
 
         doc = Document.objects.create(
             workspace=workspace,
@@ -211,8 +211,8 @@ class DocumentUploadView(APIView):
             return Response(
                 {
                     "error": (
-                        "No extractable text was found in this document. "
-                        "Upload a text-based PDF or TXT/Markdown file."
+                        "We couldn't read any text in this document. "
+                        "Try a PDF with selectable text, or a TXT or Markdown file."
                     )
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -267,14 +267,14 @@ class AIQueryView(APIView):
         mode = request.data.get('mode', 'fast')
 
         if not query:
-            return Response({"error": "No query provided."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": "Please type a question first."}, status=status.HTTP_400_BAD_REQUEST)
 
         if not workspace_id:
-            return Response({"error": "workspace_id is required."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": "Please open a notebook and try again."}, status=status.HTTP_400_BAD_REQUEST)
 
         workspace = owned_workspace(request, workspace_id)
         if not workspace:
-            return Response({"error": "Workspace not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": "We couldn't find that notebook."}, status=status.HTTP_404_NOT_FOUND)
 
         docs = Document.objects.filter(workspace=workspace, owner=request.user)
 
@@ -283,14 +283,14 @@ class AIQueryView(APIView):
                 selected_doc_ids = [int(doc_id) for doc_id in selected_doc_ids]
             except (TypeError, ValueError):
                 return Response(
-                    {"error": "document_ids must contain only valid document IDs."},
+                    {"error": "Something went wrong with your document selection. Please reselect and try again."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
             scoped_docs = docs.filter(id__in=selected_doc_ids)
             if scoped_docs.count() != len(set(selected_doc_ids)):
                 return Response(
-                    {"error": "One or more selected documents are outside this workspace."},
+                    {"error": "Some selected documents are not in this notebook. Please reselect and try again."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             docs = scoped_docs
@@ -334,21 +334,21 @@ class QuizView(APIView):
     def post(self, request):
         difficulty = request.data.get('difficulty', 'medium')
         if difficulty not in DIFFICULTY_GUIDES:
-            return Response({"error": "difficulty must be easy, medium or hard."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": "Please choose easy, medium or hard."}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             workspace_id = int(request.data.get('workspace_id'))
             count = int(request.data.get('count', 5))
             document_ids = {int(doc_id) for doc_id in request.data.get('document_ids') or []}
         except (TypeError, ValueError):
-            return Response({"error": "workspace_id, count and document_ids must be numbers."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": "Something went wrong setting up your quiz. Please try again."}, status=status.HTTP_400_BAD_REQUEST)
 
         if not 1 <= count <= 10:
-            return Response({"error": "count must be between 1 and 10."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": "Please choose between 1 and 10 questions."}, status=status.HTTP_400_BAD_REQUEST)
 
         workspace = owned_workspace(request, workspace_id)
         if not workspace:
-            return Response({"error": "Workspace not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": "We couldn't find that notebook."}, status=status.HTTP_404_NOT_FOUND)
 
         if not document_ids:
             return Response({"error": "Select at least one document."}, status=status.HTTP_400_BAD_REQUEST)
@@ -356,7 +356,7 @@ class QuizView(APIView):
         documents = list(Document.objects.filter(workspace=workspace, owner=request.user, id__in=document_ids))
         if len(documents) != len(document_ids):
             return Response(
-                {"error": "One or more selected documents are outside this workspace."},
+                {"error": "Some selected documents are not in this notebook. Please reselect and try again."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 

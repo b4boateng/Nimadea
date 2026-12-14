@@ -13,6 +13,11 @@ logger = logging.getLogger(__name__)
 _model_cache = {}
 _model_cache_lock = threading.Lock()
 
+# Shown to students, so they carry no technical detail. The cause is logged.
+UNAVAILABLE_MESSAGE = "The study assistant is unavailable right now. Please try again later."
+BUSY_MESSAGE = "The study assistant is busy right now. Please wait a minute and try again."
+NO_ANSWER_MESSAGE = "I couldn't come up with an answer to that. Try rewording your question."
+
 
 def _model_version(model_name):
     versions = re.findall(r"\d+(?:\.\d+)?", model_name)
@@ -62,11 +67,13 @@ def _extract_response_text(data):
     prompt_feedback = data.get("promptFeedback") or {}
     block_reason = prompt_feedback.get("blockReason")
     if block_reason:
-        return f"System Error: Gemini blocked this request ({block_reason})."
+        logger.warning("Gemini blocked a request: %s", block_reason)
+        return NO_ANSWER_MESSAGE
 
     finish_reason = candidates[0].get("finishReason") if candidates else None
     if finish_reason:
-        return f"System Error: Gemini returned no text (finish reason: {finish_reason})."
+        logger.warning("Gemini returned no text, finish reason: %s", finish_reason)
+        return NO_ANSWER_MESSAGE
 
     raise ValueError("Gemini response did not contain text")
 
@@ -122,7 +129,8 @@ class GeminiProvider:
     def generate(self, user_query, context, mode="fast"):
         api_key = os.environ.get("GEMINI_API_KEY")
         if not api_key:
-            return "System Error: GEMINI_API_KEY environment variable is not set."
+            logger.error("GEMINI_API_KEY is not set.")
+            return UNAVAILABLE_MESSAGE
 
         configured_model = self.model or os.environ.get(
             "LLM_FAST_MODEL" if mode == "fast" else "LLM_POWER_MODEL"
@@ -191,7 +199,9 @@ STUDENT QUESTION
                 for attempt in range(3):
                     try:
                         response = requests.post(model_url, json=payload, timeout=60)
-                    except requests.exceptions.RequestException:
+                    except requests.exceptions.RequestException as error:
+                        # Only the type is logged: the text can include the API key.
+                        logger.warning("Gemini request to %s failed: %s", model, type(error).__name__)
                         # Timed out or unreachable: move on to the next model.
                         response = None
                         break
@@ -199,29 +209,35 @@ STUDENT QUESTION
                         break
                     if attempt < 2:
                         time.sleep(2 ** attempt)
-                if response is None or response.status_code in {429, 500, 502, 503, 504}:
+                if response is None:
+                    continue
+                if response.status_code >= 400:
+                    logger.warning("Gemini model %s returned HTTP %s.", model, response.status_code)
+                # Overloaded or unknown model: another one may still work.
+                if response.status_code in {404, 429, 500, 502, 503, 504}:
                     continue
                 response.raise_for_status()
                 try:
                     return _extract_response_text(response.json())
                 except (KeyError, IndexError, TypeError, ValueError) as error:
+                    logger.warning("Gemini model %s sent an unreadable reply: %s", model, type(error).__name__)
                     response_format_error = error
                     continue
 
             if response_format_error:
                 raise response_format_error
             if response is None:
-                return "System Error: Gemini did not respond. Please try again."
+                return UNAVAILABLE_MESSAGE
             response.raise_for_status()
-            return "System Error: Gemini returned no usable response."
+            return UNAVAILABLE_MESSAGE
         except requests.exceptions.HTTPError as e:
-            status_code = e.response.status_code if e.response is not None else "unknown"
-            return f"System Error: LLM service returned HTTP {status_code}. Please try again."
+            if e.response is not None and e.response.status_code == 429:
+                return BUSY_MESSAGE
+            return UNAVAILABLE_MESSAGE
         except requests.exceptions.RequestException:
-            # The message omits the exception text, which can include the API key.
-            return "System Error: Could not reach the LLM service. Please try again."
+            return UNAVAILABLE_MESSAGE
         except (KeyError, IndexError, TypeError, ValueError):
-            return "System Error: Gemini returned an empty or unsupported response."
+            return UNAVAILABLE_MESSAGE
 
 
 def query_hosted_llm(user_query, context, mode="fast"):
