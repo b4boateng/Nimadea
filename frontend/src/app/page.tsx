@@ -1,6 +1,8 @@
 "use client";
 import { useState, useEffect, useCallback } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { authFetch, getAuthToken } from "@/lib/api";
 import {
   FolderPlus,
   Trash2,
@@ -24,6 +26,7 @@ type Workspace = {
 };
 
 export default function WorkspacesDashboard() {
+  const router = useRouter();
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
@@ -43,11 +46,7 @@ export default function WorkspacesDashboard() {
 
   const fetchWorkspaces = useCallback(async () => {
     try {
-      const res = await fetch("http://localhost:8000/api/workspaces/", {
-        headers: {
-          "Accept": "application/json", // Strictly demand JSON
-        },
-      });
+      const res = await authFetch("/api/workspaces/");
       
       const contentType = res.headers.get("content-type");
       if (res.ok && contentType && contentType.includes("application/json")) {
@@ -66,17 +65,21 @@ export default function WorkspacesDashboard() {
   }, [showToast]);
 
   useEffect(() => {
+    if (!getAuthToken()) {
+      router.replace("/auth");
+      return;
+    }
     // The request updates state after the external fetch resolves.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchWorkspaces();
-  }, [fetchWorkspaces]);
+  }, [fetchWorkspaces, router]);
 
   const handleCreateWorkspace = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) return;
 
     try {
-      const res = await fetch("http://localhost:8000/api/workspaces/", {
+      const res = await authFetch("/api/workspaces/", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -111,7 +114,7 @@ export default function WorkspacesDashboard() {
     }
 
     try {
-      const res = await fetch(`http://localhost:8000/api/workspaces/${id}/`, {
+      const res = await authFetch(`/api/workspaces/${id}/`, {
         method: "DELETE",
       });
 

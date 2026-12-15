@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -33,7 +34,8 @@ import {
   X,
 } from "lucide-react";
 
-import StudyTimer from "@/components/StudyTimer";
+import WorkspaceStudyTimer from "@/components/WorkspaceStudyTimer";
+import { authFetch, getAuthToken } from "@/lib/api";
 
 /* =========================================================
    TYPES
@@ -145,6 +147,7 @@ export default function WorkspaceChatPage({
 }) {
   const resolvedParams = use(params);
   const workspaceId = resolvedParams.id;
+  const router = useRouter();
 
   /* =======================================================
      STATE
@@ -227,14 +230,7 @@ export default function WorkspaceChatPage({
 
   const fetchWorkspace = useCallback(async () => {
     try {
-      const res = await fetch(
-        `http://localhost:8000/api/workspaces/${workspaceId}/`,
-        {
-          headers: {
-            Accept: "application/json",
-          },
-        }
-      );
+      const res = await authFetch(`/api/workspaces/${workspaceId}/`);
 
       const contentType =
         res.headers.get("content-type");
@@ -310,9 +306,13 @@ export default function WorkspaceChatPage({
   ======================================================= */
 
   useEffect(() => {
+    if (!getAuthToken()) {
+      router.replace("/auth");
+      return;
+    }
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchWorkspace();
-  }, [fetchWorkspace]);
+  }, [fetchWorkspace, router]);
 
   /* =======================================================
      AUTO-SCROLL CHAT
@@ -392,8 +392,8 @@ export default function WorkspaceChatPage({
     setUploading(true);
 
     try {
-      const res = await fetch(
-        "http://localhost:8000/api/upload/",
+      const res = await authFetch(
+        "/api/upload/",
         {
           method: "POST",
           body: formData,
@@ -448,8 +448,8 @@ export default function WorkspaceChatPage({
     }
 
     try {
-      const res = await fetch(
-        `http://localhost:8000/api/documents/${documentId}/`,
+      const res = await authFetch(
+        `/api/documents/${documentId}/`,
         {
           method: "DELETE",
         }
@@ -533,8 +533,8 @@ export default function WorkspaceChatPage({
     setIsTyping(true);
 
     try {
-      const res = await fetch(
-        "http://localhost:8000/api/ai-query/",
+      const res = await authFetch(
+        "/api/ai-query/",
         {
           method: "POST",
 
@@ -1008,7 +1008,7 @@ export default function WorkspaceChatPage({
 
           <div className="flex items-center gap-3 shrink-0">
 
-            <StudyTimer
+            <WorkspaceStudyTimer
               workspaceId={workspaceId}
               onHoursLogged={
                 fetchWorkspace

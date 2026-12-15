@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { authFetch } from '@/lib/api';
 
 interface DocumentItem {
   id: number;
@@ -8,14 +9,14 @@ interface DocumentItem {
   uploaded_at: string;
 }
 
-export default function FileList() {
+export default function DocumentList() {
   const [files, setFiles] = useState<DocumentItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
   useEffect(() => {
     const fetchStoredFiles = async () => {
       try {
-        const res = await fetch('http://localhost:8000/api/documents/');
+        const res = await authFetch('/api/documents/');
         if (res.ok) {
           const data = await res.json();
           // Ensure data is an array before setting state

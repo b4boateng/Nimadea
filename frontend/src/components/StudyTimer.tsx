@@ -1,8 +1,9 @@
 "use client";
 import { useState, useEffect } from "react";
 import { Play, Pause, RotateCcw, Clock } from "lucide-react";
+import { authFetch } from "@/lib/api";
 
-export default function StudyTimer({ workspaceId, onHoursLogged }: { workspaceId: string; onHoursLogged?: () => void }) {
+export default function WorkspaceStudyTimer({ workspaceId, onHoursLogged }: { workspaceId: string; onHoursLogged?: () => void }) {
   const [seconds, setSeconds] = useState(0);
   const [isActive, setIsActive] = useState(false);
 
@@ -22,7 +23,7 @@ export default function StudyTimer({ workspaceId, onHoursLogged }: { workspaceId
     if (seconds >= 60) {
       const hoursAdded = Number((seconds / 3600).toFixed(2));
       try {
-        await fetch(`http://localhost:8000/api/workspaces/${workspaceId}/`, {
+        await authFetch(`/api/workspaces/${workspaceId}/`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ studied_hours_add: hoursAdded }),
