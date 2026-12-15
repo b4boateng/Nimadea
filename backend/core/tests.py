@@ -1,4 +1,5 @@
 import json
+import unittest
 import os
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlparse
@@ -8,7 +9,9 @@ from django.contrib.auth.models import User
 from django.core import mail
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
@@ -22,6 +25,11 @@ from core.services.ranker import build_context_from_candidates, hybrid_retrieve_
 
 # Tests must never call the real API with the key from .env.
 os.environ.pop("GEMINI_API_KEY", None)
+
+
+def stored_vector(chunk):
+    """The embedding where this database keeps it: the vector column on PostgreSQL, JSON elsewhere."""
+    return list(chunk.embedding_vector) if connection.vendor == "postgresql" else chunk.embedding
 
 
 class RAGScopeTests(TestCase):
@@ -163,7 +171,9 @@ class RAGScopeTests(TestCase):
 
         chunk = build_document_chunks_for_workspace(self.workspace_a.id).first()
 
-        self.assertEqual(chunk.embedding[0], 0.7)
+        self.assertAlmostEqual(stored_vector(chunk)[0], 0.7, places=5)
+        if connection.vendor == "postgresql":
+            self.assertEqual(chunk.embedding, [], "PostgreSQL should not store a second JSON copy")
 
     @patch("core.services.indexer.generate_embedding")
     def test_changed_document_content_regenerates_embedding(self, mock_embedding):
@@ -175,8 +185,8 @@ class RAGScopeTests(TestCase):
         chunks = build_document_chunks_for_workspace(self.workspace_a.id)
 
         self.assertEqual(chunks.first().content, document.extracted_text)
-        self.assertEqual(chunks.first().embedding[:3], [0.4, 0.5, 0.6])
-        self.assertEqual(len(chunks.first().embedding), 768)
+        self.assertEqual([round(value, 4) for value in stored_vector(chunks.first())[:3]], [0.4, 0.5, 0.6])
+        self.assertEqual(len(stored_vector(chunks.first())), 768)
         self.assertTrue(mock_embedding.called)
 
 
@@ -667,3 +677,106 @@ class StudyHoursTests(TestCase):
 
         self.workspace.refresh_from_db()
         self.assertEqual(self.workspace.studied_hours, 0)
+
+
+def one_hot(position, size=768):
+    vector = [0.0] * size
+    vector[position] = 1.0
+    return vector
+
+
+@unittest.skipUnless(connection.vendor == "postgresql", "pgvector search needs PostgreSQL")
+class VectorSearchTests(TestCase):
+    """Retrieval ranks by pgvector distance in the database."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="vector-user", password="strong-password-2")
+        self.workspace = Workspace.objects.create(name="Vectors", owner=self.user)
+        self.document = Document.objects.create(
+            workspace=self.workspace, owner=self.user, title="Vectors", extracted_text="x"
+        )
+
+    def chunk(self, index, position, content=None, **extra):
+        defaults = dict(
+            workspace=self.workspace, document=self.document, chunk_index=index,
+            content=content or f"passage number {index}",
+            embedding_vector=one_hot(position), embedding_model=EMBEDDING_MODEL,
+        )
+        return DocumentChunk.objects.create(**{**defaults, **extra})
+
+    def search(self, query_vector, query="zzz", **kwargs):
+        with patch("core.services.ranker.generate_embedding", return_value=query_vector):
+            return hybrid_retrieve_chunks(query, workspace_id=self.workspace.id, **kwargs)
+
+    def test_nearest_vector_ranks_first(self):
+        self.chunk(0, 10)
+        wanted = self.chunk(1, 20)
+        self.chunk(2, 30)
+
+        results = self.search(one_hot(20))
+
+        self.assertEqual(results[0]["chunk_id"], wanted.id)
+        self.assertAlmostEqual(results[0]["vector_score"], 1.0, places=4)
+
+    def test_other_notebooks_and_owners_are_never_returned(self):
+        mine = self.chunk(0, 5)
+        other_user = User.objects.create_user(username="other-vector", password="strong-password-1")
+        other_workspace = Workspace.objects.create(name="Elsewhere", owner=other_user)
+        other_document = Document.objects.create(
+            workspace=other_workspace, owner=other_user, title="Theirs", extracted_text="x"
+        )
+        DocumentChunk.objects.create(
+            workspace=other_workspace, document=other_document, chunk_index=0, content="theirs",
+            embedding_vector=one_hot(5), embedding_model=EMBEDDING_MODEL,
+        )
+
+        results = self.search(one_hot(5), owner_id=self.user.id)
+
+        self.assertEqual([item["chunk_id"] for item in results], [mine.id])
+
+    def test_the_json_copy_is_not_loaded_or_returned(self):
+        self.chunk(0, 1)
+
+        with CaptureQueriesContext(connection) as queries:
+            results = self.search(one_hot(1))
+
+        self.assertNotIn("embedding", results[0])
+        self.assertTrue(all('"embedding"' not in q["sql"].replace('"embedding_', "") for q in queries))
+
+    def test_the_database_orders_by_distance_with_a_limit(self):
+        self.chunk(0, 1)
+
+        with CaptureQueriesContext(connection) as queries:
+            self.search(one_hot(1))
+
+        nearest = [q["sql"] for q in queries if "<=>" in q["sql"] and "ORDER BY" in q["sql"]]
+        self.assertTrue(nearest, "no ORDER BY distance query was run")
+        self.assertIn("LIMIT 50", nearest[0])
+
+    def test_only_the_nearest_candidates_are_scored(self):
+        for index in range(60):
+            self.chunk(index, index)
+
+        results = self.search(one_hot(7), limit=60)
+
+        self.assertEqual(len(results), 50)
+        self.assertEqual(results[0]["vector_score"], 1.0)
+
+    def test_a_chunk_without_a_vector_is_still_found_by_keywords(self):
+        self.chunk(0, 3)
+        keyword_only = self.chunk(
+            1, 4, content="Mitochondria produce energy for the cell.", embedding_vector=None, embedding_model=""
+        )
+
+        results = self.search(one_hot(3), query="mitochondria energy")
+
+        self.assertIn(keyword_only.id, [item["chunk_id"] for item in results])
+
+    def test_filler_words_alone_do_not_match_everything(self):
+        self.chunk(0, 8, content="The cat is on the mat.")
+        self.chunk(1, 9, content="Photosynthesis happens in leaves.")
+
+        results = self.search(one_hot(9), query="what is the")
+
+        self.assertEqual(results[0]["keyword_score"], 0.0)
+        self.assertEqual(results[0]["content"], "Photosynthesis happens in leaves.")

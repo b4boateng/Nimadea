@@ -1,4 +1,4 @@
-from django.db import transaction
+from django.db import connection, transaction
 
 from core.models import Document, DocumentChunk
 from core.services.ai_service import EMBEDDING_MODEL, generate_embedding
@@ -66,7 +66,9 @@ def build_document_chunks_for_workspace(workspace_id, chunk_size=200, overlap=50
                     service_available = embedding is not None
 
                 chunk.content = chunk_content
-                chunk.embedding = embedding or []
+                # Postgres searches the vector column. The JSON copy is only for databases
+                # without vector search (SQLite), so it is not stored twice.
+                chunk.embedding = [] if connection.vendor == 'postgresql' else (embedding or [])
                 chunk.embedding_vector = embedding
                 chunk.embedding_model = EMBEDDING_MODEL if embedding else ''
                 chunk.save()
