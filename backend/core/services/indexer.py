@@ -1,32 +1,8 @@
-from django.db import transaction
+from django.db import connection, transaction
 
 from core.models import Document, DocumentChunk
-from core.services.ai_service import generate_embedding
+from core.services.ai_service import EMBEDDING_MODEL, generate_embedding
 from .preprocessor import preprocess_text
-
-
-def build_embedding_from_text(text, dimension=8):
-    """Generate a real or fallback embedding vector for retrieval."""
-    embedding = generate_embedding(text)
-    if not embedding or all(v == 0.0 for v in embedding):
-        tokens = preprocess_text(text)
-        if not tokens:
-            return [0.0] * dimension
-
-        frequencies = {}
-        for token in tokens:
-            frequencies[token] = frequencies.get(token, 0) + 1
-
-        fallback = [0.0] * dimension
-        for idx, token in enumerate(sorted(frequencies.keys())):
-            value = frequencies[token]
-            vector_position = idx % dimension
-            fallback[vector_position] += float(value)
-
-        norm = sum(v * v for v in fallback) ** 0.5 or 1.0
-        return [float(v / norm) for v in fallback]
-
-    return embedding
 
 
 def chunk_text(text, chunk_size=200, overlap=50):
@@ -56,7 +32,9 @@ def chunk_text(text, chunk_size=200, overlap=50):
 def build_document_chunks_for_workspace(workspace_id, chunk_size=200, overlap=50):
     """Create and return the chunk records for every document in a workspace."""
     workspace = Document._meta.get_field('workspace').remote_field.model.objects.get(pk=workspace_id)
-    created_chunks = []
+    # After one failure, stop calling the service for the rest of this run.
+    # Chunks left without a vector are picked up again next time.
+    service_available = True
 
     for document in workspace.documents.all():
             if not document.extracted_text:
@@ -64,26 +42,37 @@ def build_document_chunks_for_workspace(workspace_id, chunk_size=200, overlap=50
 
             chunks = chunk_text(document.extracted_text, chunk_size=chunk_size, overlap=overlap)
             for chunk_index, chunk_content in enumerate(chunks):
-                chunk, _ = DocumentChunk.objects.get_or_create(
+                chunk = DocumentChunk.objects.filter(
                     workspace=workspace,
                     document=document,
                     chunk_index=chunk_index,
-                    defaults={
-                        'content': chunk_content,
-                        'section': '',
-                        'subsection': '',
-                        'page_number': None,
-                        'embedding': build_embedding_from_text(chunk_content),
-                    },
-                )
-                content_changed = chunk.content != chunk_content
-                if content_changed:
-                    chunk.content = chunk_content
-                    chunk.embedding = build_embedding_from_text(chunk_content)
-                if not chunk.embedding:
-                    chunk.embedding = build_embedding_from_text(chunk_content)
-                chunk.save(update_fields=['content', 'embedding'])
-                created_chunks.append(chunk)
+                ).first()
+                if chunk is None:
+                    chunk = DocumentChunk(
+                        workspace=workspace,
+                        document=document,
+                        chunk_index=chunk_index,
+                    )
+                elif (
+                    chunk.content == chunk_content
+                    and chunk.embedding_model == EMBEDDING_MODEL
+                    and chunk.embedding_vector is not None
+                ):
+                    continue
+
+                embedding = None
+                if service_available:
+                    embedding = generate_embedding(chunk_content, title=document.title)
+                    service_available = embedding is not None
+
+                chunk.content = chunk_content
+                # Postgres searches the vector column. The JSON copy is only for databases
+                # without vector search (SQLite), so it is not stored twice.
+                chunk.embedding = [] if connection.vendor == 'postgresql' else (embedding or [])
+                chunk.embedding_vector = embedding
+                chunk.embedding_model = EMBEDDING_MODEL if embedding else ''
+                chunk.save()
+
     return DocumentChunk.objects.filter(workspace_id=workspace_id).order_by('document_id', 'chunk_index')
 
 

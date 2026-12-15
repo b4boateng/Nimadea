@@ -3,3 +3,8 @@ djangorestframework
 django-cors-headers
 pymupdf
 requests
+psycopg[binary]
+pgvector
+python-dotenv
+gunicorn
+whitenoise

@@ -8,9 +8,10 @@ import {
   Trash2,
   BookOpen,
   Clock,
+  BarChart3,
+  Layers3,
+  Target,
   ArrowRight,
-  CheckCircle,
-  AlertCircle,
   X,
   FileText
 } from "lucide-react";
@@ -33,15 +34,9 @@ export default function WorkspacesDashboard() {
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [targetHours, setTargetHours] = useState(10);
-  const [toast, setToast] = useState({
-    show: false,
-    msg: "",
-    type: "success" as "success" | "error",
-  });
-
-  const showToast = useCallback((msg: string, type: "success" | "error") => {
-    setToast({ show: true, msg, type });
-    setTimeout(() => setToast({ show: false, msg: "", type: "success" }), 4000);
+  const [status, setStatus] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  const showToast = useCallback((message: string, type: "success" | "error") => {
+    setStatus({ message, type });
   }, []);
 
   const fetchWorkspaces = useCallback(async () => {
@@ -53,12 +48,12 @@ export default function WorkspacesDashboard() {
         const data = await res.json();
         setWorkspaces(data);
       } else {
-        showToast("Failed to load notebooks (Invalid server response).", "error");
+        showToast("We couldn't load your notebooks. Please try again.", "error");
         console.error("Expected JSON but received:", contentType);
       }
     } catch (err) {
       console.error(err);
-      showToast("Network error connecting to backend.", "error");
+      showToast("We couldn't connect. Check your internet connection and try again.", "error");
     } finally {
       setLoading(false);
     }
@@ -101,7 +96,7 @@ export default function WorkspacesDashboard() {
       }
     } catch (err) {
       console.error(err);
-      showToast("Network error creating notebook.", "error");
+      showToast("We couldn't connect. Check your internet connection and try again.", "error");
     }
   };
 
@@ -126,31 +121,60 @@ export default function WorkspacesDashboard() {
       }
     } catch (err) {
       console.error(err);
-      showToast("Network error deleting notebook.", "error");
+      showToast("We couldn't connect. Check your internet connection and try again.", "error");
     }
   };
 
+  const totalStudiedHours = workspaces.reduce((total, workspace) => total + workspace.studied_hours, 0);
+  const totalTargetHours = workspaces.reduce((total, workspace) => total + workspace.target_hours, 0);
+  const totalDocuments = workspaces.reduce((total, workspace) => total + (workspace.documents?.length || 0), 0);
+  const overallProgress = totalTargetHours > 0 ? Math.min(Math.round((totalStudiedHours / totalTargetHours) * 100), 100) : 0;
+
   return (
-    <main className="min-h-screen bg-appDark text-appText p-6 md:p-12">
+    <main className="dashboard-page min-h-screen bg-appDark text-appText p-6 md:p-12">
       <div className="max-w-6xl mx-auto">
         {/* Header */}
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-10 border-b border-slate-800 pb-6">
+        <div className="dashboard-hero flex flex-col md:flex-row justify-between items-start md:items-end gap-6 mb-8 border-b border-slate-800 pb-8">
           <div>
-            <h1 className="text-3xl font-bold bg-gradient-to-r from-brandBlue to-aiPurple bg-clip-text text-transparent">
-              Nimadea Study Hub
-            </h1>
-            <p className="text-slate-400 text-sm mt-1">
-              Select or create a subject notebook to manage documents, track hours, and query Ollama.
+            <p className="eyebrow">Overview</p>
+            <h1 className="text-4xl md:text-5xl font-bold tracking-tight text-slate-100">Your study desk</h1>
+            <p className="text-slate-400 text-sm mt-3 max-w-xl">
+              A focused view of your notebooks, momentum, and the material waiting for your next session.
             </p>
           </div>
           <button
             onClick={() => setShowModal(true)}
-            className="flex items-center gap-2 bg-aiPurple hover:bg-aiPurple/80 text-white px-5 py-2.5 rounded-xl font-medium transition shadow-lg cursor-pointer"
+            className="flex items-center gap-2 bg-brandBlue hover:bg-brandBlue/85 text-white px-5 py-3 rounded-xl font-semibold transition shadow-lg cursor-pointer"
           >
             <FolderPlus size={20} />
-            <span>New Notebook</span>
+            <span>New notebook</span>
           </button>
         </div>
+
+        {status && (
+          <div className={`inline-status ${status.type}`} role="status">
+            {status.message}
+          </div>
+        )}
+
+        <section className="dashboard-stats grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-10" aria-label="Study overview">
+          <div className="dashboard-stat">
+            <span className="dashboard-stat-icon"><Layers3 size={17} /></span>
+            <div><small>Notebooks</small><strong>{workspaces.length}</strong><span className="dashboard-stat-note">active spaces</span></div>
+          </div>
+          <div className="dashboard-stat">
+            <span className="dashboard-stat-icon"><Clock size={17} /></span>
+            <div><small>Study time</small><strong>{totalStudiedHours.toFixed(1)}h</strong><span className="dashboard-stat-note">logged so far</span></div>
+          </div>
+          <div className="dashboard-stat">
+            <span className="dashboard-stat-icon"><Target size={17} /></span>
+            <div><small>Goal progress</small><strong>{overallProgress}%</strong><span className="dashboard-stat-note">{totalTargetHours.toFixed(0)}h target</span></div>
+          </div>
+          <div className="dashboard-stat">
+            <span className="dashboard-stat-icon"><BarChart3 size={17} /></span>
+            <div><small>Knowledge base</small><strong>{totalDocuments}</strong><span className="dashboard-stat-note">documents indexed</span></div>
+          </div>
+        </section>
 
         {/* Workspaces Content Grid */}
         {loading ? (
@@ -172,7 +196,7 @@ export default function WorkspacesDashboard() {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {workspaces.map((ws) => {
               const progress =
                 ws.target_hours > 0
@@ -208,7 +232,7 @@ export default function WorkspacesDashboard() {
                     <div className="mb-4">
                       <div className="flex justify-between text-xs text-slate-400 mb-1.5">
                         <span className="flex items-center gap-1">
-                          <Clock size={13} className="text-brandBlue" /> Studied: {ws.studied_hours}h / {ws.target_hours}h
+                          <Clock size={13} className="text-brandBlue" /> Studied: {Number(ws.studied_hours.toFixed(2))}h / {ws.target_hours}h
                         </span>
                         <span className="font-semibold text-slate-300">{progress}%</span>
                       </div>
@@ -222,7 +246,7 @@ export default function WorkspacesDashboard() {
 
                     <div className="flex justify-between items-center pt-4 border-t border-slate-700/50 text-xs text-slate-400">
                       <span className="flex items-center gap-1.5">
-                        <FileText size={14} className="text-aiPurple" />
+                        <FileText size={14} className="text-brandBlue" />
                         {ws.documents?.length || 0} files indexed
                       </span>
                       <span className="flex items-center gap-1 text-brandBlue font-medium group-hover:translate-x-1 transition-transform">
@@ -306,15 +330,6 @@ export default function WorkspacesDashboard() {
         </div>
       )}
 
-      {/* Global Toast */}
-      <div
-        className={`fixed bottom-8 right-8 transform transition-transform duration-300 ${
-          toast.show ? "translate-y-0" : "translate-y-[150%]"
-        } ${toast.type === "success" ? "bg-successGreen" : "bg-red-500"} text-white py-3 px-5 rounded-xl shadow-2xl flex items-center gap-3 z-50`}
-      >
-        {toast.type === "success" ? <CheckCircle size={20} /> : <AlertCircle size={20} />}
-        <span className="text-sm font-medium">{toast.msg}</span>
-      </div>
     </main>
   );
 }

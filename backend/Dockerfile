@@ -17,3 +17,5 @@ COPY . /app/
 
 # Expose port 8000 so the outside world can communicate with Django
 EXPOSE 8000
+
+CMD ["sh", "-c", "python manage.py migrate --noinput && python manage.py collectstatic --noinput && exec gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers 2 --threads 4 --timeout 180"]

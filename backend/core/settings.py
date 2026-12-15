@@ -13,9 +13,12 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 from pathlib import Path
 import os
 import secrets
+from urllib.parse import urlparse
+from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
 
 
 # Quick-start development settings - unsuitable for production
@@ -54,10 +57,19 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
     ],
+    # Limits that protect the Gemini quota once the app is public.
+    'DEFAULT_THROTTLE_RATES': {
+        'auth': '10/min',
+        'ai': '200/day',
+        'upload': '30/day',
+    },
+    # Caddy is the single proxy in front of Django in production.
+    'NUM_PROXIES': 1,
 }
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'corsheaders.middleware.CorsMiddleware', # Add this here
     'django.middleware.common.CommonMiddleware',
@@ -90,12 +102,28 @@ WSGI_APPLICATION = 'core.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+database_url = os.environ.get("DATABASE_URL")
+if os.environ.get("NIMADEA_LOCAL_DB", "").lower() in {"1", "true", "yes", "on"}:
+    database_url = None
+if database_url:
+    parsed_database_url = urlparse(database_url)
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': parsed_database_url.path.lstrip('/'),
+            'USER': parsed_database_url.username,
+            'PASSWORD': parsed_database_url.password,
+            'HOST': parsed_database_url.hostname,
+            'PORT': parsed_database_url.port or 5432,
+        }
     }
-}
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
+    }
 
 
 # Password validation
@@ -133,21 +161,59 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = 'static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+
+# Behind Caddy, which handles HTTPS.
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+CSRF_TRUSTED_ORIGINS = [o for o in os.environ.get("CSRF_TRUSTED_ORIGINS", "").split(",") if o]
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
 
 
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
-}
+# Email goes out through Gmail SMTP when GMAIL_USER and GMAIL_APP_PASSWORD are
+# set; otherwise it is printed in the terminal, which is enough for development.
+# Django 6.1 configures email with MAILERS. Do not add the older EMAIL_* settings,
+# which Django refuses to mix with it.
+GMAIL_USER = os.environ.get("GMAIL_USER", "").strip()
+# Google shows app passwords in groups of four; the spaces are not part of it.
+GMAIL_APP_PASSWORD = os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", "")
+
+if GMAIL_USER and GMAIL_APP_PASSWORD:
+    MAILERS = {
+        'default': {
+            'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+            'OPTIONS': {
+                'host': 'smtp.gmail.com',
+                'port': 587,
+                'use_tls': True,
+                'username': GMAIL_USER,
+                'password': GMAIL_APP_PASSWORD,
+                'timeout': 10,
+            },
+        },
+    }
+    DEFAULT_FROM_EMAIL = f"StudyHub <{GMAIL_USER}>"
+else:
+    MAILERS = {
+        'default': {
+            'BACKEND': 'django.core.mail.backends.console.EmailBackend',
+        },
+    }
+
+# Password reset links stop working after an hour.
+PASSWORD_RESET_TIMEOUT = 3600
+
+# Used to build links in emails, such as password resets.
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000").rstrip("/")
 
 # Allow requests from the Next.js frontend
-CORS_ALLOWED_ORIGINS = [
-    "http://localhost:3000", 
-]
+CORS_ALLOWED_ORIGINS = list(dict.fromkeys([
+    "http://localhost:3000",
+    FRONTEND_URL,  # the address people actually open, once it is not localhost
+]))
 
 # Media files configuration for uploaded documents
 MEDIA_URL = '/media/'

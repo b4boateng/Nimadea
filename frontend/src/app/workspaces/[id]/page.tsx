@@ -23,8 +23,6 @@ import {
   Trash2,
   Bot,
   User,
-  CheckCircle,
-  AlertCircle,
   ArrowLeft,
   CheckSquare,
   Square,
@@ -32,10 +30,15 @@ import {
   CheckCheck,
   Menu,
   X,
+  ListChecks,
+  Layers,
+  Eraser,
 } from "lucide-react";
 
+import { FlashcardDeck, FlashcardSetup, type FlashcardData } from "@/components/Flashcards";
+import { QuizCard, QuizSetup, type Difficulty, type QuizData } from "@/components/Quiz";
 import WorkspaceStudyTimer from "@/components/WorkspaceStudyTimer";
-import { authFetch, getAuthToken } from "@/lib/api";
+import { authFetch, errorMessage, getAuthToken } from "@/lib/api";
 
 /* =========================================================
    TYPES
@@ -45,6 +48,14 @@ type Message = {
   role: "user" | "ai";
   content: string;
   sources?: SourceType[];
+  quiz?: QuizData;
+  flashcards?: FlashcardData;
+};
+
+const GREETING: Message = {
+  role: "ai",
+  content:
+    "Hello! Upload or check the documents in the sidebar that you would like me to reference, then ask your question.",
 };
 
 type SourceType = {
@@ -69,12 +80,6 @@ type WorkspaceType = {
   studied_hours: number;
   documents: DocumentType[];
   created_at: string;
-};
-
-type ToastState = {
-  show: boolean;
-  msg: string;
-  type: "success" | "error";
 };
 
 /* =========================================================
@@ -159,17 +164,23 @@ export default function WorkspaceChatPage({
   const [loadingWorkspace, setLoadingWorkspace] =
     useState(true);
 
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      role: "ai",
-      content:
-        "Hello! Upload or check the documents in the sidebar that you would like me to reference, then ask your question.",
-    },
-  ]);
+  const [messages, setMessages] = useState<Message[]>([GREETING]);
 
   const [input, setInput] = useState("");
 
   const [isTyping, setIsTyping] =
+    useState(false);
+
+  const [quizOpen, setQuizOpen] =
+    useState(false);
+
+  const [generatingQuiz, setGeneratingQuiz] =
+    useState(false);
+
+  const [flashcardsOpen, setFlashcardsOpen] =
+    useState(false);
+
+  const [generatingCards, setGeneratingCards] =
     useState(false);
 
   const [mode, setMode] =
@@ -183,13 +194,7 @@ export default function WorkspaceChatPage({
 
   const [mobileSidebarOpen, setMobileSidebarOpen] =
     useState(false);
-
-  const [toast, setToast] =
-    useState<ToastState>({
-      show: false,
-      msg: "",
-      type: "success",
-    });
+  const [status, setStatus] = useState<{ message: string; type: "success" | "error" } | null>(null);
 
   /* =======================================================
      REFS
@@ -205,24 +210,16 @@ export default function WorkspaceChatPage({
      TOAST
   ======================================================= */
 
-  const showToast = useCallback((
-    msg: string,
-    type: "success" | "error"
-  ) => {
-    setToast({
-      show: true,
-      msg,
-      type,
-    });
-
-    setTimeout(() => {
-      setToast({
-        show: false,
-        msg: "",
-        type: "success",
-      });
-    }, 4000);
+  const showToast = useCallback((message: string, type: "success" | "error") => {
+    setStatus({ message, type });
   }, []);
+
+  // Success messages clear themselves; errors stay until replaced.
+  useEffect(() => {
+    if (status?.type !== "success") return;
+    const timer = window.setTimeout(() => setStatus(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [status]);
 
   /* =======================================================
      FETCH WORKSPACE
@@ -277,7 +274,7 @@ export default function WorkspaceChatPage({
         });
       } else {
         showToast(
-          "Notebook not found or invalid response.",
+          "We couldn't open this notebook. Please try again.",
           "error"
         );
 
@@ -293,7 +290,7 @@ export default function WorkspaceChatPage({
       );
 
       showToast(
-        "Failed to connect to backend server.",
+        "We couldn't connect. Check your internet connection and try again.",
         "error"
       );
     } finally {
@@ -315,6 +312,58 @@ export default function WorkspaceChatPage({
   }, [fetchWorkspace, router]);
 
   /* =======================================================
+     CHAT HISTORY
+  ======================================================= */
+
+  useEffect(() => {
+    if (!getAuthToken()) return;
+    let cancelled = false;
+
+    async function loadHistory() {
+      try {
+        const res = await authFetch(`/api/workspaces/${workspaceId}/messages/`);
+        const history = await res.json().catch(() => null);
+        if (!cancelled && res.ok && Array.isArray(history) && history.length > 0) {
+          setMessages([
+            GREETING,
+            ...history.map((item: Message) => ({
+              role: item.role,
+              content: item.content || "",
+              sources: item.sources || undefined,
+              quiz: item.quiz || undefined,
+              flashcards: item.flashcards || undefined,
+            })),
+          ]);
+        }
+      } catch (error) {
+        // The chat still works without its history.
+        console.error("Chat history error:", error);
+      }
+    }
+
+    loadHistory();
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceId]);
+
+  const handleClearChat = async () => {
+    if (!window.confirm("Clear this notebook's chat, quizzes and flashcards? This can't be undone.")) return;
+    try {
+      const res = await authFetch(`/api/workspaces/${workspaceId}/messages/`, { method: "DELETE" });
+      if (res.ok) {
+        setMessages([GREETING]);
+        showToast("Chat cleared.", "success");
+      } else {
+        showToast("We couldn't clear the chat. Please try again.", "error");
+      }
+    } catch (error) {
+      console.error("Clear chat error:", error);
+      showToast("We couldn't connect. Check your internet connection and try again.", "error");
+    }
+  };
+
+  /* =======================================================
      AUTO-SCROLL CHAT
   ======================================================= */
 
@@ -322,7 +371,7 @@ export default function WorkspaceChatPage({
     chatEndRef.current?.scrollIntoView({
       behavior: "smooth",
     });
-  }, [messages, isTyping]);
+  }, [messages, isTyping, generatingQuiz, generatingCards]);
 
   /* =======================================================
      DOCUMENT SELECTION
@@ -409,7 +458,7 @@ export default function WorkspaceChatPage({
         await fetchWorkspace();
       } else {
         showToast(
-          "File upload failed.",
+          "We couldn't upload that file. Please try again.",
           "error"
         );
       }
@@ -420,7 +469,7 @@ export default function WorkspaceChatPage({
       );
 
       showToast(
-        "Network upload error.",
+        "We couldn't connect. Check your internet connection and try again.",
         "error"
       );
     } finally {
@@ -484,7 +533,7 @@ export default function WorkspaceChatPage({
       );
 
       showToast(
-        "Network error deleting document.",
+        "We couldn't connect. Check your internet connection and try again.",
         "error"
       );
     }
@@ -501,7 +550,8 @@ export default function WorkspaceChatPage({
 
     if (
       !input.trim() ||
-      isTyping
+      isTyping ||
+      generatingQuiz
     ) {
       return;
     }
@@ -578,7 +628,7 @@ export default function WorkspaceChatPage({
                 role: "ai",
                 content:
                   data.ai_response ||
-                  "The AI returned an empty response.",
+                  "I couldn't come up with an answer to that. Try rewording your question.",
                 sources: data.sources || [],
               },
             ]
@@ -591,7 +641,7 @@ export default function WorkspaceChatPage({
                 role: "ai",
                 content:
                   data.error ||
-                  "Failed to retrieve an answer.",
+                  "Something went wrong. Please try again.",
               },
             ]
           );
@@ -608,7 +658,7 @@ export default function WorkspaceChatPage({
             {
               role: "ai",
               content:
-                "Server Error: Django returned an invalid response. Check your backend terminal.",
+                "Something went wrong. Please try again.",
             },
           ]
         );
@@ -625,12 +675,95 @@ export default function WorkspaceChatPage({
           {
             role: "ai",
             content:
-              "Error connecting to backend AI service.",
+              "We couldn't connect. Check your internet connection and try again.",
           },
         ]
       );
     } finally {
       setIsTyping(false);
+    }
+  };
+
+  /* =======================================================
+     GENERATE QUIZ
+  ======================================================= */
+
+  const handleGenerateQuiz = async (
+    difficulty: Difficulty,
+    count: number,
+    hideAnswers: boolean
+  ) => {
+    setGeneratingQuiz(true);
+
+    const reply = (message: Omit<Message, "role">) =>
+      setMessages((previous) => [...previous, { role: "ai", ...message }]);
+
+    try {
+      const res = await authFetch("/api/quiz/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspace_id: Number(workspaceId),
+          document_ids: selectedDocIds,
+          difficulty,
+          count,
+          hide_answers: hideAnswers,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+
+      if (res.ok && data?.questions) {
+        reply({
+          content: "",
+          quiz: { difficulty, hideAnswers, questions: data.questions },
+        });
+        setQuizOpen(false);
+      } else {
+        reply({
+          content: errorMessage(data, "Something went wrong. Please try again."),
+        });
+      }
+    } catch (error) {
+      console.error("Quiz error:", error);
+      reply({ content: "We couldn't connect. Check your internet connection and try again." });
+    } finally {
+      setGeneratingQuiz(false);
+    }
+  };
+
+  /* =======================================================
+     GENERATE FLASHCARDS
+  ======================================================= */
+
+  const handleGenerateFlashcards = async (count: number) => {
+    setGeneratingCards(true);
+
+    const reply = (message: Omit<Message, "role">) =>
+      setMessages((previous) => [...previous, { role: "ai", ...message }]);
+
+    try {
+      const res = await authFetch("/api/flashcards/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspace_id: Number(workspaceId),
+          document_ids: selectedDocIds,
+          count,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+
+      if (res.ok && data?.cards) {
+        reply({ content: "", flashcards: { cards: data.cards } });
+        setFlashcardsOpen(false);
+      } else {
+        reply({ content: errorMessage(data, "Something went wrong. Please try again.") });
+      }
+    } catch (error) {
+      console.error("Flashcard error:", error);
+      reply({ content: "We couldn't connect. Check your internet connection and try again." });
+    } finally {
+      setGeneratingCards(false);
     }
   };
 
@@ -659,6 +792,8 @@ export default function WorkspaceChatPage({
     selectedDocIds.length ===
       documents.length;
 
+  const selectedFileLabel = selectedDocIds.length === 1 ? "file" : "files";
+
   /* =======================================================
      LOADING STATE
   ======================================================= */
@@ -678,7 +813,7 @@ export default function WorkspaceChatPage({
   ======================================================= */
 
   return (
-    <main className="flex h-screen bg-appDark text-appText overflow-hidden relative">
+    <main className="workspace-page flex h-screen bg-appDark text-appText overflow-hidden relative">
 
       {/* ===================================================
           MOBILE SIDEBAR OVERLAY
@@ -698,7 +833,7 @@ export default function WorkspaceChatPage({
       =================================================== */}
 
       <aside
-        className={`fixed md:static inset-y-0 left-0 z-40 w-80 bg-appGray border-r border-slate-800 flex flex-col justify-between transform transition-transform duration-300 ${
+        className={`workspace-sidebar fixed md:static inset-y-0 left-0 z-40 w-80 bg-appGray border-r border-slate-800 flex flex-col justify-between transform transition-transform duration-300 ${
           mobileSidebarOpen
             ? "translate-x-0"
             : "-translate-x-full md:translate-x-0"
@@ -764,8 +899,7 @@ export default function WorkspaceChatPage({
               </span>
 
               <span>
-                {workspace?.studied_hours ??
-                  0}
+                {Number((workspace?.studied_hours ?? 0).toFixed(2))}
                 h /{" "}
                 {workspace?.target_hours ??
                   0}
@@ -793,7 +927,7 @@ export default function WorkspaceChatPage({
             DOCUMENT SELECTION
         ================================================= */}
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-2">
+        <div className="workspace-documents flex-1 overflow-y-auto p-4 space-y-2">
 
           <div className="flex justify-between items-center text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
 
@@ -862,7 +996,7 @@ export default function WorkspaceChatPage({
                         document.id
                       )
                     }
-                    className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition select-none ${
+                    className={`workspace-doc-card flex items-center justify-between p-3 rounded-xl border cursor-pointer transition select-none ${
                       isSelected
                         ? "bg-slate-800/90 border-brandBlue/60 text-slate-100 shadow-xs"
                         : "bg-slate-900/40 border-slate-800 text-slate-400 hover:border-slate-700"
@@ -885,7 +1019,7 @@ export default function WorkspaceChatPage({
 
                       <FileText
                         size={16}
-                        className="text-aiPurple shrink-0"
+                        className="workspace-file-icon shrink-0"
                       />
 
                       <span
@@ -964,13 +1098,13 @@ export default function WorkspaceChatPage({
           MAIN CHAT
       =================================================== */}
 
-      <section className="flex-1 flex flex-col h-full bg-appDark relative min-w-0">
+      <section className="workspace-main flex-1 flex flex-col h-full bg-appDark relative min-w-0">
 
         {/* =================================================
             TOP BAR
         ================================================= */}
 
-        <header className="h-16 border-b border-slate-800 flex items-center px-4 md:px-6 justify-between bg-appDark/80 backdrop-blur-xs shrink-0">
+        <header className="workspace-header h-16 border-b border-slate-800 flex items-center px-4 md:px-6 justify-between bg-appDark/80 backdrop-blur-xs shrink-0">
 
           <div className="flex items-center gap-3 min-w-0">
 
@@ -993,9 +1127,7 @@ export default function WorkspaceChatPage({
               </h1>
 
               <span className="text-[11px] text-slate-500">
-                {selectedDocIds.length}{" "}
-                of {documents.length}{" "}
-                files in RAG context
+                Conversation based on {selectedDocIds.length} selected {selectedFileLabel}
               </span>
 
             </div>
@@ -1008,6 +1140,17 @@ export default function WorkspaceChatPage({
 
           <div className="flex items-center gap-3 shrink-0">
 
+            <button
+              type="button"
+              onClick={handleClearChat}
+              disabled={messages.length <= 1 || isTyping || generatingQuiz || generatingCards}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-slate-400 hover:text-slate-200 border border-slate-700 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              title="Clear this notebook's chat history"
+            >
+              <Eraser size={14} />
+              <span className="hidden sm:inline">Clear chat</span>
+            </button>
+
             <WorkspaceStudyTimer
               workspaceId={workspaceId}
               onHoursLogged={
@@ -1019,11 +1162,17 @@ export default function WorkspaceChatPage({
 
         </header>
 
+        {status && (
+          <div className={`inline-status workspace-status ${status.type}`} role="status">
+            {status.message}
+          </div>
+        )}
+
         {/* =================================================
             MESSAGE FEED
         ================================================= */}
 
-        <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
+        <div className="workspace-feed flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
 
           {messages.map(
             (message, index) => {
@@ -1034,7 +1183,7 @@ export default function WorkspaceChatPage({
               return (
                 <div
                   key={`${message.role}-${index}`}
-                  className={`flex items-start gap-3 max-w-4xl ${
+                  className={`workspace-message flex items-start gap-3 max-w-4xl ${
                     isUser
                       ? "ml-auto flex-row-reverse"
                       : ""
@@ -1049,7 +1198,7 @@ export default function WorkspaceChatPage({
                     className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 shadow-sm ${
                       isUser
                         ? "bg-brandBlue text-white"
-                        : "bg-aiPurple text-white"
+                        : "workspace-ai-avatar text-white"
                     }`}
                   >
                     {isUser ? (
@@ -1064,14 +1213,22 @@ export default function WorkspaceChatPage({
                   ---------------------------------------- */}
 
                   <div
-                    className={`p-4 rounded-2xl text-sm leading-relaxed shadow-md min-w-0 max-w-full ${
+                    className={`workspace-bubble p-4 rounded-2xl text-sm leading-relaxed shadow-md min-w-0 max-w-full ${
                       isUser
                         ? "bg-brandBlue text-white rounded-tr-none"
                         : "bg-appGray border border-slate-700/60 text-slate-200 rounded-tl-none"
                     }`}
                   >
 
-                    {isUser ? (
+                    {message.quiz ? (
+
+                      <QuizCard quiz={message.quiz} />
+
+                    ) : message.flashcards ? (
+
+                      <FlashcardDeck deck={message.flashcards} />
+
+                    ) : isUser ? (
 
                       <div className="whitespace-pre-wrap break-words">
                         {message.content}
@@ -1087,13 +1244,19 @@ export default function WorkspaceChatPage({
                               Sources
                             </p>
                             <ul className="space-y-1">
-                              {message.sources.map((source, sourceIndex) => (
+                              {message.sources
+                                .filter((source, sourceIndex, sources) =>
+                                  sources.findIndex(
+                                    (candidate) => candidate.document_id === source.document_id
+                                  ) === sourceIndex
+                                )
+                                .map((source, sourceIndex) => (
                                 <li key={`${source.document_id}-${sourceIndex}`}>
                                   Document {source.document_id}
                                   {source.section ? ` - ${source.section}` : ""}
                                   {source.page_number ? `, page ${source.page_number}` : ""}
                                 </li>
-                              ))}
+                                ))}
                             </ul>
                           </div>
                         )}
@@ -1114,9 +1277,9 @@ export default function WorkspaceChatPage({
 
           {isTyping && (
 
-            <div className="flex items-start gap-3 max-w-3xl">
+            <div className="workspace-typing flex items-start gap-3 max-w-3xl">
 
-              <div className="w-8 h-8 rounded-full bg-aiPurple text-white flex items-center justify-center shrink-0">
+              <div className="workspace-ai-avatar w-8 h-8 rounded-full text-white flex items-center justify-center shrink-0">
                 <Bot size={16} />
               </div>
 
@@ -1129,6 +1292,28 @@ export default function WorkspaceChatPage({
 
           )}
 
+          {generatingQuiz && (
+            <div className="workspace-typing flex items-start gap-3 max-w-3xl">
+              <div className="workspace-ai-avatar w-8 h-8 rounded-full text-white flex items-center justify-center shrink-0">
+                <Bot size={16} />
+              </div>
+              <div className="p-4 rounded-2xl bg-appGray border border-slate-700/60 text-slate-400 text-sm animate-pulse rounded-tl-none">
+                Writing quiz questions from your documents. This can take a minute...
+              </div>
+            </div>
+          )}
+
+          {generatingCards && (
+            <div className="workspace-typing flex items-start gap-3 max-w-3xl">
+              <div className="workspace-ai-avatar w-8 h-8 rounded-full text-white flex items-center justify-center shrink-0">
+                <Bot size={16} />
+              </div>
+              <div className="p-4 rounded-2xl bg-appGray border border-slate-700/60 text-slate-400 text-sm animate-pulse rounded-tl-none">
+                Writing flashcards from your documents. This can take a minute...
+              </div>
+            </div>
+          )}
+
           <div ref={chatEndRef} />
 
         </div>
@@ -1137,16 +1322,16 @@ export default function WorkspaceChatPage({
             INPUT AREA
         ================================================= */}
 
-        <div className="p-4 md:p-6 border-t border-slate-800 bg-appDark shrink-0">
+        <div className="workspace-composer p-4 md:p-6 border-t border-slate-800 bg-appDark shrink-0">
 
           {/* -----------------------------------------------
               MODEL SELECTION
           ------------------------------------------------ */}
 
-          <div className="flex items-center gap-2 mb-3 max-w-4xl mx-auto md:px-0">
+          <div className="workspace-mode flex items-center gap-2 mb-3 max-w-4xl mx-auto md:px-0">
 
             <span className="text-xs text-slate-500 uppercase tracking-wider font-semibold">
-              AI Mode:
+              Answer style:
             </span>
 
             <div className="flex bg-slate-900 border border-slate-700 rounded-lg p-1">
@@ -1156,13 +1341,15 @@ export default function WorkspaceChatPage({
                 onClick={() =>
                   setMode("fast")
                 }
+                aria-pressed={mode === "fast"}
+                title="A quicker, concise answer"
                 className={`px-3 py-1 text-xs rounded-md transition-colors cursor-pointer ${
                   mode === "fast"
                     ? "bg-brandBlue text-white"
                     : "text-slate-400 hover:text-slate-200"
                 }`}
               >
-                Fast (Flash)
+                Quick
               </button>
 
               <button
@@ -1170,18 +1357,56 @@ export default function WorkspaceChatPage({
                 onClick={() =>
                   setMode("power")
                 }
+                aria-pressed={mode === "power"}
+                title="A more detailed explanation"
                 className={`px-3 py-1 text-xs rounded-md transition-colors cursor-pointer ${
                   mode === "power"
-                    ? "bg-aiPurple text-white"
+                    ? "workspace-ai-avatar text-white"
                     : "text-slate-400 hover:text-slate-200"
                 }`}
               >
-                Power (Pro)
+                Deep dive
               </button>
 
             </div>
 
+            <button
+              type="button"
+              className="quiz-toggle"
+              onClick={() => { setQuizOpen((open) => !open); setFlashcardsOpen(false); }}
+              aria-expanded={quizOpen}
+            >
+              <ListChecks size={14} />
+              Generate quiz
+            </button>
+
+            <button
+              type="button"
+              className="quiz-toggle"
+              onClick={() => { setFlashcardsOpen((open) => !open); setQuizOpen(false); }}
+              aria-expanded={flashcardsOpen}
+            >
+              <Layers size={14} />
+              Flashcards
+            </button>
+
           </div>
+
+          {quizOpen && (
+            <QuizSetup
+              disabled={selectedDocIds.length === 0}
+              generating={generatingQuiz}
+              onGenerate={handleGenerateQuiz}
+            />
+          )}
+
+          {flashcardsOpen && (
+            <FlashcardSetup
+              disabled={selectedDocIds.length === 0}
+              generating={generatingCards}
+              onGenerate={handleGenerateFlashcards}
+            />
+          )}
 
           {/* -----------------------------------------------
               CHAT FORM
@@ -1203,13 +1428,18 @@ export default function WorkspaceChatPage({
                 )
               }
               placeholder={
-                selectedDocIds.length ===
-                0
-                  ? "Select documents in the sidebar to begin chatting..."
-                  : "Ask a question..."
+                generatingQuiz
+                  ? "Generating your quiz..."
+                  : generatingCards
+                    ? "Generating your flashcards..."
+                    : selectedDocIds.length === 0
+                    ? "Select documents in the sidebar to begin chatting..."
+                    : "Ask a question..."
               }
               disabled={
                 isTyping ||
+                generatingQuiz ||
+                generatingCards ||
                 selectedDocIds.length ===
                   0
               }
@@ -1221,10 +1451,12 @@ export default function WorkspaceChatPage({
               disabled={
                 !input.trim() ||
                 isTyping ||
+                generatingQuiz ||
+                generatingCards ||
                 selectedDocIds.length ===
                   0
               }
-              className="absolute right-2 w-10 h-10 rounded-full bg-aiPurple flex items-center justify-center text-white hover:bg-aiPurple/80 transition shadow-md disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className="workspace-send-button absolute right-2 w-10 h-10 rounded-full flex items-center justify-center text-white transition shadow-md disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               aria-label="Send message"
             >
               <Send
@@ -1252,34 +1484,6 @@ export default function WorkspaceChatPage({
         </div>
 
       </section>
-
-      {/* ===================================================
-          TOAST
-      =================================================== */}
-
-      <div
-        className={`fixed bottom-8 right-8 transform transition-transform duration-300 ${
-          toast.show
-            ? "translate-y-0"
-            : "translate-y-[150%]"
-        } ${
-          toast.type === "success"
-            ? "bg-successGreen"
-            : "bg-red-500"
-        } text-white py-3 px-5 rounded-xl shadow-2xl flex items-center gap-3 z-50`}
-      >
-
-        {toast.type === "success" ? (
-          <CheckCircle size={20} />
-        ) : (
-          <AlertCircle size={20} />
-        )}
-
-        <span className="text-sm font-medium">
-          {toast.msg}
-        </span>
-
-      </div>
 
       {/* ===================================================
           GLOBAL AI MARKDOWN STYLES

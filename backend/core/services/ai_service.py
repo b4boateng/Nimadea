@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import threading
@@ -5,11 +6,17 @@ import time
 import requests
 
 
-EMBEDDING_MODEL = os.environ.get("GEMINI_EMBEDDING_MODEL", "text-embedding-004")
-EMBEDDING_FALLBACK_DIMENSION = 8
+EMBEDDING_MODEL = os.environ.get("GEMINI_EMBEDDING_MODEL", "gemini-embedding-2")
+EMBEDDING_DIMENSIONS = 768
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
+logger = logging.getLogger(__name__)
 _model_cache = {}
 _model_cache_lock = threading.Lock()
+
+# Shown to students, so they carry no technical detail. The cause is logged.
+UNAVAILABLE_MESSAGE = "The study assistant is unavailable right now. Please try again later."
+BUSY_MESSAGE = "The study assistant is busy right now. Please wait a minute and try again."
+NO_ANSWER_MESSAGE = "I couldn't come up with an answer to that. Try rewording your question."
 
 
 def _model_version(model_name):
@@ -26,7 +33,7 @@ def _available_models(api_key, mode):
             return cached[1]
 
     response = requests.get(
-        f"{GEMINI_API_BASE}/models", params={"key": api_key}, timeout=20
+        f"{GEMINI_API_BASE}/models", headers={"x-goog-api-key": api_key}, timeout=20
     )
     response.raise_for_status()
     models = response.json().get("models", [])
@@ -60,44 +67,59 @@ def _extract_response_text(data):
     prompt_feedback = data.get("promptFeedback") or {}
     block_reason = prompt_feedback.get("blockReason")
     if block_reason:
-        return f"System Error: Gemini blocked this request ({block_reason})."
+        logger.warning("Gemini blocked a request: %s", block_reason)
+        return NO_ANSWER_MESSAGE
 
     finish_reason = candidates[0].get("finishReason") if candidates else None
     if finish_reason:
-        return f"System Error: Gemini returned no text (finish reason: {finish_reason})."
+        logger.warning("Gemini returned no text, finish reason: %s", finish_reason)
+        return NO_ANSWER_MESSAGE
 
     raise ValueError("Gemini response did not contain text")
 
 
-def generate_embedding(text):
-    """Return a full Gemini vector, or a zero vector when embeddings are unavailable."""
+def generate_embedding(text, is_query=False, title=None):
+    """Return a Gemini embedding, or None when one cannot be produced."""
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
-        return [0.0] * EMBEDDING_FALLBACK_DIMENSION
+        logger.warning("Embedding skipped: GEMINI_API_KEY is not set.")
+        return None
 
-    url = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{EMBEDDING_MODEL}:embedContent?key="
-        f"{api_key}"
-    )
+    # gemini-embedding-2 takes the retrieval task as a prefix on the text.
+    if EMBEDDING_MODEL.startswith("gemini-embedding-2"):
+        if is_query:
+            text = f"task: search result | query: {text}"
+        else:
+            text = f"title: {title or 'none'} | text: {text}"
 
+    url = f"{GEMINI_API_BASE}/models/{EMBEDDING_MODEL}:embedContent"
     payload = {
         "model": f"models/{EMBEDDING_MODEL}",
         "content": {"parts": [{"text": text}]},
+        "outputDimensionality": EMBEDDING_DIMENSIONS,
     }
 
     try:
-        response = requests.post(url, json=payload, timeout=60)
+        for attempt in range(4):
+            response = requests.post(
+                url, json=payload, headers={"x-goog-api-key": api_key}, timeout=60
+            )
+            if response.status_code not in {429, 500, 502, 503, 504} or attempt == 3:
+                break
+            time.sleep(2 ** (attempt + 1))
         response.raise_for_status()
-        data = response.json()
-        values = data.get("embedding", {}).get("values")
-        if values:
-            return values
-        return [0.0] * EMBEDDING_FALLBACK_DIMENSION
-    except requests.exceptions.RequestException:
-        return [0.0] * EMBEDDING_FALLBACK_DIMENSION
-    except (KeyError, TypeError, ValueError):
-        return [0.0] * EMBEDDING_FALLBACK_DIMENSION
+        values = response.json()["embedding"]["values"]
+    except (requests.exceptions.RequestException, KeyError, TypeError, ValueError) as error:
+        logger.warning("Embedding with %s failed: %s", EMBEDDING_MODEL, error)
+        return None
+
+    if len(values) != EMBEDDING_DIMENSIONS:
+        logger.warning(
+            "Embedding with %s returned %d dimensions, expected %d.",
+            EMBEDDING_MODEL, len(values), EMBEDDING_DIMENSIONS,
+        )
+        return None
+    return values
 
 
 class GeminiProvider:
@@ -107,7 +129,8 @@ class GeminiProvider:
     def generate(self, user_query, context, mode="fast"):
         api_key = os.environ.get("GEMINI_API_KEY")
         if not api_key:
-            return "System Error: GEMINI_API_KEY environment variable is not set."
+            logger.error("GEMINI_API_KEY is not set.")
+            return UNAVAILABLE_MESSAGE
 
         configured_model = self.model or os.environ.get(
             "LLM_FAST_MODEL" if mode == "fast" else "LLM_POWER_MODEL"
@@ -154,11 +177,6 @@ STUDENT QUESTION
 {user_query}
 """
 
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self.model}:generateContent?key={api_key}"
-        )
-
         payload = {
             "contents": [
                 {"role": "user", "parts": [{"text": prompt}]}
@@ -171,34 +189,52 @@ STUDENT QUESTION
             for model in models:
                 model_url = (
                     f"{GEMINI_API_BASE}/models/"
-                    f"{model}:generateContent?key={api_key}"
+                    f"{model}:generateContent"
                 )
                 for attempt in range(3):
-                    response = requests.post(model_url, json=payload, timeout=60)
+                    try:
+                        response = requests.post(
+                            model_url, json=payload, headers={"x-goog-api-key": api_key}, timeout=60
+                        )
+                    except requests.exceptions.RequestException as error:
+                        # Only the type is logged, to keep request details out of the logs.
+                        logger.warning("Gemini request to %s failed: %s", model, type(error).__name__)
+                        # Timed out or unreachable: move on to the next model.
+                        response = None
+                        break
                     if response.status_code not in {429, 500, 502, 503, 504}:
                         break
                     if attempt < 2:
                         time.sleep(2 ** attempt)
-                if response.status_code in {429, 500, 502, 503, 504}:
+                if response is None:
+                    continue
+                if response.status_code >= 400:
+                    logger.warning("Gemini model %s returned HTTP %s.", model, response.status_code)
+                # Overloaded or unknown model: another one may still work.
+                if response.status_code in {404, 429, 500, 502, 503, 504}:
                     continue
                 response.raise_for_status()
                 try:
                     return _extract_response_text(response.json())
                 except (KeyError, IndexError, TypeError, ValueError) as error:
+                    logger.warning("Gemini model %s sent an unreadable reply: %s", model, type(error).__name__)
                     response_format_error = error
                     continue
 
             if response_format_error:
                 raise response_format_error
+            if response is None:
+                return UNAVAILABLE_MESSAGE
             response.raise_for_status()
-            return "System Error: Gemini returned no usable response."
+            return UNAVAILABLE_MESSAGE
         except requests.exceptions.HTTPError as e:
-            status_code = e.response.status_code if e.response is not None else "unknown"
-            return f"System Error: LLM service returned HTTP {status_code}. Please try again."
-        except requests.exceptions.RequestException as e:
-            return f"System Error: Failed to reach the LLM service ({e})."
+            if e.response is not None and e.response.status_code == 429:
+                return BUSY_MESSAGE
+            return UNAVAILABLE_MESSAGE
+        except requests.exceptions.RequestException:
+            return UNAVAILABLE_MESSAGE
         except (KeyError, IndexError, TypeError, ValueError):
-            return "System Error: Gemini returned an empty or unsupported response."
+            return UNAVAILABLE_MESSAGE
 
 
 def query_hosted_llm(user_query, context, mode="fast"):
