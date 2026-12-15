@@ -232,7 +232,7 @@ export default function WorkspacesDashboard() {
                     <div className="mb-4">
                       <div className="flex justify-between text-xs text-slate-400 mb-1.5">
                         <span className="flex items-center gap-1">
-                          <Clock size={13} className="text-brandBlue" /> Studied: {ws.studied_hours}h / {ws.target_hours}h
+                          <Clock size={13} className="text-brandBlue" /> Studied: {Number(ws.studied_hours.toFixed(2))}h / {ws.target_hours}h
                         </span>
                         <span className="font-semibold text-slate-300">{progress}%</span>
                       </div>

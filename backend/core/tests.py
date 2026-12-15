@@ -632,3 +632,30 @@ class ChatHistoryTests(TestCase):
 
         self.assertEqual(self.client.delete(self.url).status_code, 204)
         self.assertEqual(self.client.get(self.url).json(), [])
+
+
+class StudyHoursTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="studier", password="strong-password-3")
+        self.workspace = Workspace.objects.create(name="Hours", owner=self.user)
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+        self.url = f"/api/workspaces/{self.workspace.id}/"
+
+    def log(self, hours):
+        return self.client.patch(self.url, {"studied_hours_add": hours}, format="json")
+
+    def test_logged_time_adds_up_and_never_changes_the_target(self):
+        self.log(0.4167)
+        response = self.log(0.4167)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertAlmostEqual(response.json()["studied_hours"], 0.8334, places=4)
+        self.assertEqual(response.json()["target_hours"], 10)
+
+    def test_nonsense_amounts_are_rejected(self):
+        for bad in ["abc", -1, -5, 25, "nan", "inf"]:
+            self.assertEqual(self.log(bad).status_code, 400, bad)
+
+        self.workspace.refresh_from_db()
+        self.assertEqual(self.workspace.studied_hours, 0)

@@ -899,8 +899,7 @@ export default function WorkspaceChatPage({
               </span>
 
               <span>
-                {workspace?.studied_hours ??
-                  0}
+                {Number((workspace?.studied_hours ?? 0).toFixed(2))}
                 h /{" "}
                 {workspace?.target_hours ??
                   0}

@@ -37,6 +37,7 @@ def owned_workspace(request, workspace_id):
 # A failed answer is not worth keeping in the history.
 UNSAVED_REPLIES = {BUSY_MESSAGE, NO_ANSWER_MESSAGE, UNAVAILABLE_MESSAGE}
 CHAT_HISTORY_LIMIT = 200
+MAX_HOURS_PER_LOG = 24
 
 
 def save_chat(request, workspace, *messages):
@@ -183,7 +184,17 @@ class WorkspaceDetailView(APIView):
             workspace = Workspace.objects.get(pk=pk, owner=request.user)
             additional_hours = request.data.get('studied_hours_add', 0)
             if additional_hours:
-                workspace.studied_hours = round(workspace.studied_hours + float(additional_hours), 2)
+                try:
+                    additional_hours = float(additional_hours)
+                except (TypeError, ValueError):
+                    additional_hours = None
+                # One log is at most a day; this also rejects NaN and infinity.
+                if additional_hours is None or not 0 < additional_hours <= MAX_HOURS_PER_LOG:
+                    return Response(
+                        {"error": "That study time doesn't look right, so it wasn't saved."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                workspace.studied_hours = round(workspace.studied_hours + additional_hours, 4)
                 workspace.save()
             return Response(WorkspaceSerializer(workspace).data)
         except Workspace.DoesNotExist:
