@@ -123,6 +123,12 @@ class WorkspaceSerializer(serializers.ModelSerializer):
     # This nested field automatically populates all documents linked to this workspace
     documents = DocumentSerializer(many=True, read_only=True)
 
+    def validate_name(self, value):
+        request = self.context.get('request')
+        if request and Workspace.objects.filter(owner=request.user, name=value).exists():
+            raise serializers.ValidationError('You already have a notebook with this name.')
+        return value
+
     class Meta:
         model = Workspace
         fields = [

@@ -4,18 +4,18 @@ import csv
 def extract_text_from_file(file_path):
     """Extracts text based on extension (.pdf, .txt, .md, .csv)"""
     
-    if file_path.endswith('.pdf'):
+    if file_path.lower().endswith('.pdf'):
         # This is now safely inside the function!
         doc = pymupdf.open(file_path)
         text = "".join([page.get_text() for page in doc])
         return text
         
-    elif file_path.endswith(('.txt', '.md')):
+    elif file_path.lower().endswith(('.txt', '.md')):
         with open(file_path, 'r', encoding='utf-8') as f:
             return f.read()
             
     # --- CSV LOGIC ---
-    elif file_path.endswith('.csv'):
+    elif file_path.lower().endswith('.csv'):
         extracted_text = []
         with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
             reader = csv.reader(f)

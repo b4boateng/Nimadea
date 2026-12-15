@@ -6,6 +6,8 @@ media/
 *.pyc
 __pycache__/
 db.sqlite3
+staticfiles/
+!.env.production.example
 .env
 venv/
 env/

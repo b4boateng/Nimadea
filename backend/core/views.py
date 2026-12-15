@@ -9,8 +9,9 @@ from django.contrib.auth.models import User
 from django.utils.encoding import force_bytes
 from django.utils.http import urlencode, urlsafe_base64_encode
 from rest_framework.authtoken.models import Token
+from rest_framework.authtoken.views import ObtainAuthToken
 from rest_framework.permissions import AllowAny
-from rest_framework.throttling import AnonRateThrottle
+from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
@@ -52,6 +53,10 @@ def save_chat(request, workspace, *messages):
     ])
 
 
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+ALLOWED_EXTENSIONS = ('.pdf', '.txt', '.md', '.csv')
+
+
 class ChatHistoryView(APIView):
     def get(self, request, pk):
         workspace = owned_workspace(request, pk)
@@ -68,7 +73,14 @@ class ChatHistoryView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class LoginView(ObtainAuthToken):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
+
+
 class RegisterView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -172,7 +184,7 @@ class WorkspaceListView(APIView):
         return Response(serializer.data)
 
     def post(self, request):
-        serializer = WorkspaceSerializer(data=request.data)
+        serializer = WorkspaceSerializer(data=request.data, context={'request': request})
         if serializer.is_valid():
             serializer.save(owner=request.user)
             return Response(serializer.data, status=status.HTTP_201_CREATED)
@@ -236,12 +248,20 @@ class WorkspaceDetailView(APIView):
             return Response({"error": "We couldn't find that notebook."}, status=status.HTTP_404_NOT_FOUND)
 
 class DocumentUploadView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'upload'
+
     def post(self, request):
         uploaded_file = request.FILES.get('file')
         workspace_id = request.data.get('workspace_id')
 
         if not uploaded_file:
             return Response({"error": "Please choose a file to upload."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if uploaded_file.size > MAX_UPLOAD_BYTES:
+            return Response({"error": "Please choose a file under 10 MB."}, status=status.HTTP_400_BAD_REQUEST)
+        if not uploaded_file.name.lower().endswith(ALLOWED_EXTENSIONS):
+            return Response({"error": "Only PDF, TXT, Markdown and CSV files are supported."}, status=status.HTTP_400_BAD_REQUEST)
 
         workspace = owned_workspace(request, workspace_id)
         if not workspace:
@@ -309,6 +329,9 @@ class DocumentDeleteView(APIView):
         except Document.DoesNotExist:
             return Response({"error": "Document not found."}, status=status.HTTP_404_NOT_FOUND)
 class AIQueryView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'ai'
+
     def post(self, request):
         query = request.data.get('query')
         selected_doc_ids = request.data.get('document_ids', [])
@@ -388,6 +411,9 @@ class AIQueryView(APIView):
 
 
 class QuizView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'ai'
+
     def post(self, request):
         difficulty = request.data.get('difficulty', 'medium')
         if difficulty not in DIFFICULTY_GUIDES:
@@ -430,6 +456,9 @@ class QuizView(APIView):
 
 
 class QuizFeedbackView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'ai'
+
     def post(self, request):
         serializer = QuizFeedbackSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -444,6 +473,9 @@ class QuizFeedbackView(APIView):
 
 
 class FlashcardView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'ai'
+
     def post(self, request):
         try:
             workspace_id = int(request.data.get('workspace_id'))

@@ -2,7 +2,6 @@
 from django.contrib import admin
 from django.urls import path
 from django.conf import settings
-from rest_framework.authtoken.views import obtain_auth_token
 
 from .views import (
     WorkspaceListView,
@@ -13,6 +12,7 @@ from .views import (
     AIQueryView,
     ProfileView,
     RegisterView,
+    LoginView,
     QuizView,
     QuizFeedbackView,
     FlashcardView,
@@ -36,7 +36,7 @@ urlpatterns = [
     path('api/flashcards/', FlashcardView.as_view(), name='flashcards'),
     path('api/workspaces/<int:pk>/messages/', ChatHistoryView.as_view(), name='chat-history'),
     path('api/auth/register/', RegisterView.as_view(), name='register'),
-    path('api/auth/login/', obtain_auth_token, name='login'),
+    path('api/auth/login/', LoginView.as_view(), name='login'),
     path('api/auth/password-reset/', PasswordResetRequestView.as_view(), name='password-reset'),
     path('api/auth/password-reset/confirm/', PasswordResetConfirmView.as_view(), name='password-reset-confirm'),
     path('api/auth/profile/', ProfileView.as_view(), name='profile'),

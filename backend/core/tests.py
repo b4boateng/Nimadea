@@ -780,3 +780,31 @@ class VectorSearchTests(TestCase):
 
         self.assertEqual(results[0]["keyword_score"], 0.0)
         self.assertEqual(results[0]["content"], "Photosynthesis happens in leaves.")
+
+
+class DeploymentRuleTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.alice = User.objects.create_user(username="alice", password="strong-password-1")
+        self.bob = User.objects.create_user(username="bob", password="strong-password-2")
+        self.client = APIClient()
+
+    def test_notebook_names_are_unique_per_user_only(self):
+        Workspace.objects.create(name="Math", owner=self.bob)
+        self.client.force_authenticate(user=self.alice)
+
+        first = self.client.post("/api/workspaces/", {"name": "Math"}, format="json")
+        second = self.client.post("/api/workspaces/", {"name": "Math"}, format="json")
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(second.status_code, 400)
+
+    def test_repeated_logins_are_rate_limited(self):
+        statuses = [
+            self.client.post("/api/auth/login/", {"username": "alice", "password": "wrong"}).status_code
+            for _ in range(11)
+        ]
+
+        self.assertEqual(statuses[-1], 429)
+        cache.clear()
+

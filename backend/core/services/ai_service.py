@@ -33,7 +33,7 @@ def _available_models(api_key, mode):
             return cached[1]
 
     response = requests.get(
-        f"{GEMINI_API_BASE}/models", params={"key": api_key}, timeout=20
+        f"{GEMINI_API_BASE}/models", headers={"x-goog-api-key": api_key}, timeout=20
     )
     response.raise_for_status()
     models = response.json().get("models", [])
@@ -177,11 +177,6 @@ STUDENT QUESTION
 {user_query}
 """
 
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self.model}:generateContent?key={api_key}"
-        )
-
         payload = {
             "contents": [
                 {"role": "user", "parts": [{"text": prompt}]}
@@ -194,13 +189,15 @@ STUDENT QUESTION
             for model in models:
                 model_url = (
                     f"{GEMINI_API_BASE}/models/"
-                    f"{model}:generateContent?key={api_key}"
+                    f"{model}:generateContent"
                 )
                 for attempt in range(3):
                     try:
-                        response = requests.post(model_url, json=payload, timeout=60)
+                        response = requests.post(
+                            model_url, json=payload, headers={"x-goog-api-key": api_key}, timeout=60
+                        )
                     except requests.exceptions.RequestException as error:
-                        # Only the type is logged: the text can include the API key.
+                        # Only the type is logged, to keep request details out of the logs.
                         logger.warning("Gemini request to %s failed: %s", model, type(error).__name__)
                         # Timed out or unreachable: move on to the next model.
                         response = None

@@ -11,11 +11,16 @@ class Workspace(models.Model):
         null=True,
         blank=True,
     )
-    name = models.CharField(max_length=255, unique=True)
+    name = models.CharField(max_length=255)
     description = models.TextField(blank=True, null=True)
     target_hours = models.PositiveIntegerField(default=10)
     studied_hours = models.FloatField(default=0.0)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['owner', 'name'], name='unique_workspace_name_per_owner'),
+        ]
 
     def __str__(self):
         return self.name

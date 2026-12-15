@@ -6,3 +6,5 @@ requests
 psycopg[binary]
 pgvector
 python-dotenv
+gunicorn
+whitenoise
