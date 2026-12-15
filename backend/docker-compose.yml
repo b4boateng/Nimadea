@@ -5,7 +5,7 @@ services:
     environment:
       POSTGRES_DB: nimadea
       POSTGRES_USER: nimadea
-      POSTGRES_PASSWORD: nima12345
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in backend/.env}
     ports:
       - "5432:5432"
     volumes:
@@ -19,7 +19,7 @@ services:
       - .:/app
     environment:
       - PYTHONUNBUFFERED=1
-      - DATABASE_URL=postgresql://nimadea:nima12345@db:5432/nimadea
+      - DATABASE_URL=postgresql://nimadea:${POSTGRES_PASSWORD:?set it in backend/.env}@db:5432/nimadea
     env_file:
       - .env
     dns:
