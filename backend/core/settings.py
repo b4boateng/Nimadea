@@ -157,19 +157,47 @@ STATIC_URL = 'static/'
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
-}
+# Email goes out through Gmail SMTP when GMAIL_USER and GMAIL_APP_PASSWORD are
+# set; otherwise it is printed in the terminal, which is enough for development.
+# Django 6.1 configures email with MAILERS. Do not add the older EMAIL_* settings,
+# which Django refuses to mix with it.
+GMAIL_USER = os.environ.get("GMAIL_USER", "").strip()
+# Google shows app passwords in groups of four; the spaces are not part of it.
+GMAIL_APP_PASSWORD = os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", "")
+
+if GMAIL_USER and GMAIL_APP_PASSWORD:
+    MAILERS = {
+        'default': {
+            'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+            'OPTIONS': {
+                'host': 'smtp.gmail.com',
+                'port': 587,
+                'use_tls': True,
+                'username': GMAIL_USER,
+                'password': GMAIL_APP_PASSWORD,
+                'timeout': 10,
+            },
+        },
+    }
+    DEFAULT_FROM_EMAIL = f"StudyHub <{GMAIL_USER}>"
+else:
+    MAILERS = {
+        'default': {
+            'BACKEND': 'django.core.mail.backends.console.EmailBackend',
+        },
+    }
+
+# Password reset links stop working after an hour.
+PASSWORD_RESET_TIMEOUT = 3600
 
 # Used to build links in emails, such as password resets.
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000").rstrip("/")
 
 # Allow requests from the Next.js frontend
-CORS_ALLOWED_ORIGINS = [
-    "http://localhost:3000", 
-]
+CORS_ALLOWED_ORIGINS = list(dict.fromkeys([
+    "http://localhost:3000",
+    FRONTEND_URL,  # the address people actually open, once it is not localhost
+]))
 
 # Media files configuration for uploaded documents
 MEDIA_URL = '/media/'

@@ -1,3 +1,4 @@
+import logging
 import os
 from django.conf import settings as django_settings
 from django.contrib.auth import authenticate
@@ -28,6 +29,9 @@ from .serializers import (
     SettingsSerializer,
     ChatMessageSerializer,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 def owned_workspace(request, workspace_id):
@@ -100,14 +104,18 @@ class PasswordResetRequestView(APIView):
                 'uid': urlsafe_base64_encode(force_bytes(user.pk)),
                 'token': default_token_generator.make_token(user),
             })
-            send_mail(
-                'Reset your StudyHub password',
-                f'A password reset was requested for the account "{user.username}".\n\n'
-                f'Choose a new password here:\n{django_settings.FRONTEND_URL}/auth/reset?{query}\n\n'
-                'If you did not request this, you can ignore this email.',
-                None,
-                [user.email],
-            )
+            try:
+                send_mail(
+                    'Reset your StudyHub password',
+                    f'A password reset was requested for the account "{user.username}".\n\n'
+                    f'Choose a new password here:\n{django_settings.FRONTEND_URL}/auth/reset?{query}\n\n'
+                    'The link works for one hour. If you did not request this, you can ignore this email.',
+                    None,
+                    [user.email],
+                )
+            except Exception:
+                # Reply the same either way, so a failure cannot reveal which emails have accounts.
+                logger.exception("Could not send a password reset email.")
 
         # The same reply either way, so this cannot be used to discover accounts.
         return Response({'message': 'If an account uses that email, a reset link has been sent.'})

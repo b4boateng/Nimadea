@@ -1,4 +1,6 @@
-const API_BASE_URL = "http://localhost:8000";
+// Set NEXT_PUBLIC_API_URL when the backend is not on this machine (for example a
+// deployed site, or opening the app from a phone).
+const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
 const TOKEN_KEY = "nimadea_auth_token";
 export const AUTH_CHANGED_EVENT = "nimadea-auth-changed";
 

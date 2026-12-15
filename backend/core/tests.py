@@ -339,6 +339,14 @@ class AuthTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["username"], ["That username is already taken."])
 
+    def test_a_failed_send_gets_the_same_reply_as_a_successful_one(self):
+        with patch("core.views.send_mail", side_effect=OSError("smtp down")), self.assertLogs("core.views", "ERROR"):
+            failed = self.request_reset("learner@example.com")
+        unknown = self.request_reset("nobody@example.com")
+
+        self.assertEqual(failed.status_code, 200)
+        self.assertEqual(failed.json(), unknown.json())
+
     def test_unknown_email_gets_same_reply_and_no_mail(self):
         unknown = self.request_reset("nobody@example.com")
         self.assertEqual(len(mail.outbox), 0)
