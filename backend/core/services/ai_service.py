@@ -19,6 +19,10 @@ BUSY_MESSAGE = "The study assistant is busy right now. Please wait a minute and 
 NO_ANSWER_MESSAGE = "I couldn't come up with an answer to that. Try rewording your question."
 
 
+# Seconds to wait for a chat answer from one model before trying the next.
+CHAT_READ_TIMEOUT = int(os.environ.get("GEMINI_CHAT_TIMEOUT", "40"))
+
+
 def _model_version(model_name):
     versions = re.findall(r"\d+(?:\.\d+)?", model_name)
     return tuple(float(version) for version in versions) or (0,)
@@ -146,9 +150,10 @@ class GeminiProvider:
         }
         if configured_model and not auto_model:
             models.append(configured_model.removeprefix("models/"))
-        for discovered_model in discovered_models:
-            if discovered_model not in models:
-                models.append(discovered_model)
+        if auto_model:
+            for discovered_model in discovered_models:
+                if discovered_model not in models:
+                    models.append(discovered_model)
         if configured_model and auto_model and not discovered_models:
             models.append(configured_model.removeprefix("models/"))
         fallback_model = os.environ.get("LLM_FALLBACK_MODEL", "gemini-3.5-flash-lite")
@@ -194,7 +199,7 @@ STUDENT QUESTION
                 for attempt in range(3):
                     try:
                         response = requests.post(
-                            model_url, json=payload, headers={"x-goog-api-key": api_key}, timeout=60
+                            model_url, json=payload, headers={"x-goog-api-key": api_key}, timeout=(5, CHAT_READ_TIMEOUT)
                         )
                     except requests.exceptions.RequestException as error:
                         # Only the type is logged, to keep request details out of the logs.
@@ -211,7 +216,7 @@ STUDENT QUESTION
                 if response.status_code >= 400:
                     logger.warning("Gemini model %s returned HTTP %s.", model, response.status_code)
                 # Overloaded or unknown model: another one may still work.
-                if response.status_code in {404, 429, 500, 502, 503, 504}:
+                if response.status_code in {400, 404, 429, 500, 502, 503, 504}:
                     continue
                 response.raise_for_status()
                 try:
