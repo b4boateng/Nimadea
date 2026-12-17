@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, Space_Grotesk } from "next/font/google";
 import Header from "@/components/Header";
+import HeaderGate from "@/components/nimadea/header-gate";
 import Providers from "@/components/Providers";
 import "./globals.css";
 
@@ -36,7 +37,7 @@ export default function RootLayout({
       </head>
       <body className="bg-appDark text-appText min-h-screen flex flex-col antialiased">
         <Providers>
-        <Header />
+        <HeaderGate><Header /></HeaderGate>
 
         {/* Dynamic Page Content */}
         <div className="flex-1 flex flex-col min-h-0">{children}</div>
