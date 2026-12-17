@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Coffee, Pause, Play, SkipForward, Square, Timer } from "lucide-react";
+import { Pause, Play, RotateCcw, SkipForward } from "lucide-react";
+import { Button, Card } from "@/components/nimadea/ui";
 import { authFetch } from "@/lib/api";
 
 type Phase = "focus" | "short" | "long";
@@ -231,59 +232,63 @@ export default function WorkspaceStudyTimer({
   const position = (completed % config.cycle) + 1;
 
   return (
-    <div className="flex items-center gap-2 bg-slate-900 border border-slate-700/80 px-3 py-1.5 rounded-xl text-xs">
-      {isFocus ? <Timer size={15} className="text-brandBlue" /> : <Coffee size={15} className="text-successGreen" />}
-
-      <div className="leading-tight">
-        <span className="block text-[10px] uppercase tracking-wide text-slate-500">
-          {LABELS[phase]}
+    <Card className="flex max-w-full flex-wrap items-center gap-x-4 gap-y-2 p-3">
+      <div className="min-w-0">
+        <p
+          className={`text-[13px] font-semibold uppercase tracking-wider ${isFocus ? "text-warning" : "text-success"}`}
+        >
+          {isFocus ? "Focus timer" : LABELS[phase]}
           {isFocus ? ` ${position}/${config.cycle}` : ""}
-        </span>
-        <span className="font-mono text-slate-200 font-medium" role="timer" aria-label={`${LABELS[phase]} time left`}>
+        </p>
+        <p
+          role="timer"
+          aria-label={`${LABELS[phase]} time left`}
+          className="font-display text-3xl font-bold tabular-nums"
+        >
           {formatTime(remaining)}
-        </span>
+        </p>
       </div>
 
-      <button
-        type="button"
-        onClick={running ? pause : start}
-        className={`p-1 rounded-lg transition cursor-pointer ${running ? "text-amber-400 hover:bg-amber-400/10" : "text-successGreen hover:bg-successGreen/10"}`}
-        title={running ? "Pause (logs your focus time so far)" : phase === "focus" ? "Start focusing" : "Start break"}
-        aria-label={running ? "Pause timer" : "Start timer"}
-      >
-        {running ? <Pause size={14} /> : <Play size={14} />}
-      </button>
-
-      {isFocus ? (
-        startedFocus && (
-          <button
-            type="button"
-            onClick={endAndLog}
-            className="flex items-center gap-1 px-2 py-1 text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition cursor-pointer"
-            title="End this session now and log the focus time"
-            aria-label="End and log this session"
-          >
-            <Square size={12} />
-            <span className="hidden sm:inline">End &amp; log</span>
-          </button>
-        )
-      ) : (
-        <button
-          type="button"
-          onClick={skipBreak}
-          className="flex items-center gap-1 px-2 py-1 text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition cursor-pointer"
-          title="Skip the break and start focusing"
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          variant={isFocus ? "warning" : "success"}
+          onClick={running ? pause : start}
+          title={running ? "Pause (logs your focus time so far)" : isFocus ? "Start focusing" : "Start break"}
         >
-          <SkipForward size={12} />
-          Skip break
-        </button>
-      )}
+          {running ? (
+            <Pause className="size-4 shrink-0" aria-hidden="true" />
+          ) : (
+            <Play className="size-4 shrink-0" aria-hidden="true" />
+          )}
+          {running ? "Pause" : "Start"}
+        </Button>
+
+        {isFocus ? (
+          startedFocus && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={endAndLog}
+              title="End this session now, log the focus time and reset the clock"
+            >
+              <RotateCcw className="size-4 shrink-0" aria-hidden="true" />
+              End &amp; log
+            </Button>
+          )
+        ) : (
+          <Button size="sm" variant="outline" onClick={skipBreak} title="Skip the break and start focusing">
+            <SkipForward className="size-4 shrink-0" aria-hidden="true" />
+            Skip break
+          </Button>
+        )}
+      </div>
 
       {note && (
-        <span className="hidden xl:inline max-w-[14rem] truncate text-slate-400" role="status" title={note}>
+        <p role="status" className="w-full min-w-0 break-words text-sm text-muted-foreground">
           {note}
-        </span>
+        </p>
       )}
-    </div>
+    </Card>
   );
 }

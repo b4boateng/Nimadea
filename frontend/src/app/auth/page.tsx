@@ -1,29 +1,62 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { useState, type ChangeEvent, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { User, UserPlus } from "lucide-react";
-import AuthLayout from "@/components/AuthLayout";
-import { apiUrl, errorMessage, setAuthToken } from "@/lib/api";
+
+import { AuthShell, textLink } from "@/components/nimadea/auth-shell";
+import { Alert, Button, PasswordField, TextField } from "@/components/nimadea/ui";
+import { apiUrl, setAuthToken } from "@/lib/api";
+import { confirmError, emailError, passwordError, splitApiErrors, usernameError } from "@/lib/validation";
+
+type Field = "username" | "email" | "password" | "confirm";
+const EMPTY_ERRORS: Record<Field, string | null> = { username: null, email: null, password: null, confirm: null };
 
 export default function AuthPage() {
   const router = useRouter();
   const [registering, setRegistering] = useState(false);
-  const [username, setUsername] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
+  const [form, setForm] = useState({ username: "", email: "", password: "", confirm: "" });
+  const [errors, setErrors] = useState(EMPTY_ERRORS);
+  const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const set = (key: Field) => (event: ChangeEvent<HTMLInputElement>) =>
+    setForm((current) => ({ ...current, [key]: event.target.value }));
+
+  function switchMode() {
+    setRegistering((value) => !value);
+    setErrors(EMPTY_ERRORS);
+    setFormError(null);
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setBusy(true);
-    setError("");
+    if (busy) return;
+    setFormError(null);
 
+    const next = registering
+      ? {
+          username: usernameError(form.username),
+          email: emailError(form.email, true),
+          password: passwordError(form.password),
+          confirm: confirmError(form.password, form.confirm),
+        }
+      : {
+          username: usernameError(form.username),
+          email: null,
+          // Sign-in only needs a value; the server decides if it is right.
+          password: form.password ? null : "Enter your password.",
+          confirm: null,
+        };
+    setErrors(next);
+    if (Object.values(next).some(Boolean)) return;
+
+    setBusy(true);
     try {
       const endpoint = registering ? "/api/auth/register/" : "/api/auth/login/";
-      const payload = registering ? { username, email, password } : { username, password };
+      const payload = registering
+        ? { username: form.username, email: form.email, password: form.password }
+        : { username: form.username, password: form.password };
       const response = await fetch(apiUrl(endpoint), {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -31,54 +64,95 @@ export default function AuthPage() {
       });
       const data = await response.json().catch(() => null);
       if (!response.ok) {
-        setError(errorMessage(data, "Something went wrong. Please try again."));
+        const parsed = splitApiErrors(data, ["username", "email", "password"], "Something went wrong. Please try again.");
+        setErrors({ ...EMPTY_ERRORS, ...parsed.fields });
+        setFormError(parsed.form);
         return;
       }
       setAuthToken(data.token);
       router.push("/");
     } catch {
-      setError("We couldn't connect. Check your internet connection and try again.");
+      setFormError("We couldn't connect. Check your internet connection and try again.");
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <AuthLayout>
-      <form onSubmit={submit} className="auth-panel">
-        <div className="auth-panel-heading">
-          <div className="auth-icon">{registering ? <UserPlus size={18} /> : <User size={18} />}</div>
-          <div>
-            <p className="eyebrow">Your study desk</p>
-            <h2>{registering ? "Create your account" : "Welcome back"}</h2>
-          </div>
-        </div>
+    <AuthShell
+      title={registering ? "Create your account" : "Welcome back"}
+      subtitle={registering ? "Free for students. No card needed." : "Sign in to open your study workspaces."}
+      footer={
+        <>
+          {registering ? "Already have an account?" : "New to StudyHub?"}
+          <button type="button" className={textLink} onClick={switchMode}>
+            {registering ? "Sign in" : "Create an account"}
+          </button>
+        </>
+      }
+    >
+      <form noValidate onSubmit={submit} className="space-y-4">
+        {formError && <Alert tone="danger">{formError}</Alert>}
 
-        {error && <p className="auth-error">{error}</p>}
-
-        <label htmlFor="username">Username</label>
-        <input id="username" value={username} onChange={(event) => setUsername(event.target.value)} required autoComplete="username" />
+        <TextField
+          label="Username"
+          autoComplete="username"
+          value={form.username}
+          onChange={set("username")}
+          error={errors.username}
+        />
 
         {registering && (
-          <>
-            <label htmlFor="email">Email <span>optional</span></label>
-            <input id="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" />
-          </>
+          <TextField
+            label="Email address (optional)"
+            type="email"
+            autoComplete="email"
+            placeholder="you@example.com"
+            hint="Needed if you want to reset your password later."
+            value={form.email}
+            onChange={set("email")}
+            error={errors.email}
+          />
         )}
 
-        <label htmlFor="password">Password</label>
-        <input id="password" type="password" minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} required autoComplete={registering ? "new-password" : "current-password"} />
+        <PasswordField
+          label="Password"
+          autoComplete={registering ? "new-password" : "current-password"}
+          showStrength={registering}
+          hint={registering ? "Use at least 8 characters, with a number and a capital letter." : undefined}
+          value={form.password}
+          onChange={set("password")}
+          error={errors.password}
+        />
 
-        {!registering && <Link href="/auth/forgot" className="auth-forgot">Forgot password?</Link>}
+        {registering && (
+          <PasswordField
+            label="Confirm password"
+            autoComplete="new-password"
+            value={form.confirm}
+            onChange={set("confirm")}
+            error={errors.confirm}
+          />
+        )}
 
-        <button disabled={busy} className="auth-submit">
-          {busy ? "Opening your desk..." : registering ? "Create account" : "Enter workspace"}
-        </button>
+        {!registering && (
+          <div className="flex justify-end">
+            <Link href="/auth/forgot" className={textLink}>
+              Forgot password?
+            </Link>
+          </div>
+        )}
 
-        <button type="button" onClick={() => { setRegistering((value) => !value); setError(""); }} className="auth-switch">
-          {registering ? "Already have an account? Log in" : "New to StudyHub? Create an account"}
-        </button>
+        <Button type="submit" disabled={busy} className="w-full">
+          {busy
+            ? registering
+              ? "Creating account..."
+              : "Signing in..."
+            : registering
+              ? "Create account"
+              : "Sign in"}
+        </Button>
       </form>
-    </AuthLayout>
+    </AuthShell>
   );
 }

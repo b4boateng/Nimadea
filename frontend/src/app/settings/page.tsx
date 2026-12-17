@@ -1,27 +1,41 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { UserRound, BrainCircuit, Timer, Palette, ShieldCheck, Save, ArrowLeft } from "lucide-react";
-import { authFetch } from "@/lib/api";
+import { ChevronLeft } from "lucide-react";
 
-type Profile = {
+import { useToast } from "@/components/nimadea/toast";
+import {
+  Alert,
+  Button,
+  Card,
+  Segmented,
+  SelectField,
+  Switch,
+  TextAreaField,
+  TextField,
+} from "@/components/nimadea/ui";
+import { AUTH_CHANGED_EVENT, apiUrl, authFetch } from "@/lib/api";
+import { applyTheme, storedTheme, type ThemeChoice } from "@/lib/theme";
+import { splitApiErrors } from "@/lib/validation";
+
+type ProfileResponse = {
   username: string;
   email: string;
-  profile: {
-    display_name: string;
-    bio: string;
-    institution: string;
-    degree_program: string;
-    year_of_study: number | null;
-    country: string;
+  profile?: {
+    display_name?: string;
+    bio?: string;
+    institution?: string;
+    degree_program?: string;
+    year_of_study?: number | null;
+    country?: string;
   };
 };
 
-type Settings = {
+type SettingsResponse = {
   timezone: string;
   email_notifications: boolean;
-  theme: "system" | "light" | "dark";
+  theme: ThemeChoice;
   default_ai_mode: "fast" | "power";
   explanation_style: "simple" | "balanced" | "detailed";
   answer_length: "concise" | "balanced" | "comprehensive";
@@ -36,195 +50,428 @@ type Settings = {
   study_reminders_enabled: boolean;
 };
 
-type Section = "profile" | "learning" | "productivity" | "appearance" | "privacy";
+const NUMBER_FIELDS = [
+  ["pomodoro_study_duration", "Focus session (minutes)"],
+  ["pomodoro_short_break", "Short break (minutes)"],
+  ["pomodoro_long_break", "Long break (minutes)"],
+  ["pomodoro_sessions_before_long_break", "Sessions before a long break"],
+  ["daily_study_target_minutes", "Daily study target (minutes)"],
+] as const;
 
-const initialSettings: Settings = {
-  timezone: "UTC",
-  email_notifications: true,
-  theme: "system",
-  default_ai_mode: "fast",
-  explanation_style: "balanced",
-  answer_length: "balanced",
-  exam_mode_enabled: false,
-  prefer_course_material: true,
-  show_source_references: true,
-  pomodoro_study_duration: 25,
-  pomodoro_short_break: 5,
-  pomodoro_long_break: 15,
-  pomodoro_sessions_before_long_break: 4,
-  daily_study_target_minutes: 60,
-  study_reminders_enabled: true,
-};
+type NumberKey = (typeof NUMBER_FIELDS)[number][0];
 
-const emptyProfile: Profile["profile"] = {
-  display_name: "",
-  bio: "",
-  institution: "",
-  degree_program: "",
-  year_of_study: null,
-  country: "",
-};
-
-const sections: { id: Section; label: string; description: string; icon: typeof UserRound }[] = [
-  { id: "profile", label: "Profile", description: "Your identity", icon: UserRound },
-  { id: "learning", label: "AI Tutor", description: "How StudyHub teaches", icon: BrainCircuit },
-  { id: "productivity", label: "Productivity", description: "Pomodoro and goals", icon: Timer },
-  { id: "appearance", label: "Appearance", description: "Theme and language", icon: Palette },
-  { id: "privacy", label: "Privacy", description: "Your data and security", icon: ShieldCheck },
+const PROFILE_KEYS = ["display_name", "institution", "degree_program", "year_of_study", "country", "bio"];
+const SETTINGS_KEYS = [
+  "timezone",
+  "default_ai_mode",
+  "explanation_style",
+  "answer_length",
+  ...NUMBER_FIELDS.map(([key]) => key),
 ];
 
+const CONNECT_ERROR = "We couldn't connect. Check your internet connection and try again.";
+
 export default function SettingsPage() {
-  const [activeSection, setActiveSection] = useState<Section>("profile");
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [profileFields, setProfileFields] = useState<Profile["profile"]>(emptyProfile);
-  const [settings, setSettings] = useState<Settings>(initialSettings);
-  const [message, setMessage] = useState("");
+  const toast = useToast();
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [account, setAccount] = useState<{ username: string; email: string } | null>(null);
+
+  const [profile, setProfile] = useState({
+    display_name: "",
+    institution: "",
+    degree_program: "",
+    year_of_study: "",
+    country: "",
+    bio: "",
+  });
+  const [settings, setSettings] = useState<SettingsResponse | null>(null);
+  const [numbers, setNumbers] = useState<Record<NumberKey, string>>({
+    pomodoro_study_duration: "",
+    pomodoro_short_break: "",
+    pomodoro_long_break: "",
+    pomodoro_sessions_before_long_break: "",
+    daily_study_target_minutes: "",
+  });
+  const [theme, setThemeChoice] = useState<ThemeChoice>("system");
+
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetNote, setResetNote] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
 
   useEffect(() => {
-    Promise.all([
-      authFetch("/api/auth/profile/").then((response) => response.json()),
-      authFetch("/api/auth/settings/").then((response) => response.json()),
-    ]).then(([profileData, settingsData]) => {
-      setProfile(profileData);
-      setProfileFields(profileData.profile || emptyProfile);
-      setSettings({ ...initialSettings, ...settingsData });
-    }).catch(() => setMessage("Could not load your settings."));
+    let cancelled = false;
+    (async () => {
+      try {
+        const [profileRes, settingsRes] = await Promise.all([
+          authFetch("/api/auth/profile/"),
+          authFetch("/api/auth/settings/"),
+        ]);
+        if (!profileRes.ok || !settingsRes.ok) throw new Error("load");
+        const profileData: ProfileResponse = await profileRes.json();
+        const settingsData: SettingsResponse = await settingsRes.json();
+        if (cancelled) return;
+        const p = profileData.profile ?? {};
+        setAccount({ username: profileData.username, email: profileData.email ?? "" });
+        setProfile({
+          display_name: p.display_name ?? "",
+          institution: p.institution ?? "",
+          degree_program: p.degree_program ?? "",
+          year_of_study: p.year_of_study ? String(p.year_of_study) : "",
+          country: p.country ?? "",
+          bio: p.bio ?? "",
+        });
+        setSettings(settingsData);
+        setNumbers({
+          pomodoro_study_duration: String(settingsData.pomodoro_study_duration),
+          pomodoro_short_break: String(settingsData.pomodoro_short_break),
+          pomodoro_long_break: String(settingsData.pomodoro_long_break),
+          pomodoro_sessions_before_long_break: String(settingsData.pomodoro_sessions_before_long_break),
+          daily_study_target_minutes: String(settingsData.daily_study_target_minutes),
+        });
+        // What is actually applied on this device wins over the saved value.
+        setThemeChoice(storedTheme() ?? settingsData.theme ?? "system");
+      } catch {
+        if (!cancelled) setLoadError("We couldn't load your settings. Please try again.");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  function updateSetting<Key extends keyof Settings>(key: Key, value: Settings[Key]) {
-    setSettings((current) => ({ ...current, [key]: value }));
-    if (key === "theme" && typeof value === "string") {
-      document.documentElement.dataset.theme = value === "system" ? "dark" : value;
-      window.localStorage.setItem("nimadea_theme", value);
+  const setSetting = <K extends keyof SettingsResponse>(key: K, value: SettingsResponse[K]) =>
+    setSettings((current) => (current ? { ...current, [key]: value } : current));
+
+  const changeTheme = (choice: ThemeChoice) => {
+    setThemeChoice(choice);
+    applyTheme(choice);
+  };
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving || !settings) return;
+    setFormError(null);
+
+    const next: Record<string, string> = {};
+    const numeric: Partial<Record<NumberKey, number>> = {};
+    for (const [key, label] of NUMBER_FIELDS) {
+      const value = Number(numbers[key]);
+      if (!numbers[key].trim() || !Number.isInteger(value) || value < 1) {
+        next[key] = `${label}: enter a whole number of 1 or more.`;
+      } else {
+        numeric[key] = value;
+      }
+    }
+    let year: number | null = null;
+    if (profile.year_of_study.trim()) {
+      year = Number(profile.year_of_study);
+      if (!Number.isInteger(year) || year < 1 || year > 20) next.year_of_study = "Enter a year between 1 and 20.";
+    }
+    setErrors(next);
+    if (Object.keys(next).length > 0) return;
+
+    setSaving(true);
+    try {
+      const json = { "Content-Type": "application/json" };
+      const [profileRes, settingsRes] = await Promise.all([
+        authFetch("/api/auth/profile/", {
+          method: "PATCH",
+          headers: json,
+          body: JSON.stringify({
+            display_name: profile.display_name,
+            institution: profile.institution,
+            degree_program: profile.degree_program,
+            year_of_study: year,
+            country: profile.country,
+            bio: profile.bio,
+          }),
+        }),
+        authFetch("/api/auth/settings/", {
+          method: "PATCH",
+          headers: json,
+          body: JSON.stringify({ ...settings, ...numeric, theme }),
+        }),
+      ]);
+
+      const problems: Record<string, string> = {};
+      let general: string | null = null;
+      for (const [response, keys] of [
+        [profileRes, PROFILE_KEYS],
+        [settingsRes, SETTINGS_KEYS],
+      ] as const) {
+        if (response.ok) continue;
+        const data = await response.json().catch(() => null);
+        const parsed = splitApiErrors(data, keys, "We couldn't save some of your changes. Please try again.");
+        Object.assign(problems, parsed.fields);
+        general = general ?? parsed.form;
+      }
+      setErrors(problems);
+      setFormError(general);
+
+      if (profileRes.ok && settingsRes.ok) {
+        // The header's account menu shows the display name.
+        window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+        toast("Settings saved");
+      }
+    } catch (error) {
+      console.error("Save settings error:", error);
+      setFormError(CONNECT_ERROR);
+    } finally {
+      setSaving(false);
     }
   }
 
-  async function saveProfile(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const response = await authFetch("/api/auth/profile/", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profileFields) });
-    setMessage(response.ok ? "Profile saved." : "Could not save profile.");
+  // There is no change-password endpoint, so this uses the password reset email.
+  async function sendResetLink() {
+    if (!account?.email || resetBusy) return;
+    setResetBusy(true);
+    setResetNote(null);
+    try {
+      const response = await fetch(apiUrl("/api/auth/password-reset/"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ email: account.email }),
+      });
+      const data = await response.json().catch(() => null);
+      if (response.ok) {
+        setResetNote({ tone: "success", text: typeof data?.message === "string" ? data.message : "Check your email for a reset link." });
+      } else {
+        setResetNote({ tone: "danger", text: splitApiErrors(data, [], "Something went wrong. Please try again.").form ?? "" });
+      }
+    } catch {
+      setResetNote({ tone: "danger", text: CONNECT_ERROR });
+    } finally {
+      setResetBusy(false);
+    }
   }
 
-  async function saveSettings(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const response = await authFetch("/api/auth/settings/", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) });
-    setMessage(response.ok ? "Preferences saved." : "Could not save preferences.");
-  }
-
-  const active = sections.find((section) => section.id === activeSection) || sections[0];
+  const setNumber = (key: NumberKey) => (event: React.ChangeEvent<HTMLInputElement>) =>
+    setNumbers((current) => ({ ...current, [key]: event.target.value }));
 
   return (
-    <main className="settings-page">
-      <div className="settings-shell">
-        <div className="settings-heading">
-          <Link href="/" className="settings-back"><ArrowLeft size={15} /> Notebooks</Link>
-          <p className="eyebrow">Personalize your study desk</p>
-          <h1>Settings</h1>
-          <p>Shape how StudyHub teaches, tracks, and presents your work.</p>
+    <main className="mx-auto w-full max-w-[720px] px-4 py-8">
+      <Link href="/" className="inline-flex min-h-11 items-center gap-1 rounded-[8px] font-medium text-link">
+        <ChevronLeft className="size-5" aria-hidden="true" />
+        All workspaces
+      </Link>
+      <h1 className="mt-2 text-3xl font-bold">Settings</h1>
+
+      {loading ? (
+        <p role="status" className="mt-6 animate-pulse text-muted-foreground">
+          Loading your settings...
+        </p>
+      ) : loadError || !settings ? (
+        <div className="mt-6">
+          <Alert tone="danger">{loadError ?? "We couldn't load your settings. Please try again."}</Alert>
         </div>
+      ) : (
+        <form noValidate onSubmit={save} className="mt-6 space-y-6">
+          {formError && <Alert tone="danger">{formError}</Alert>}
 
-        <div className="settings-layout">
-          <nav className="settings-nav" aria-label="Settings sections">
-            {sections.map((section) => {
-              const Icon = section.icon;
-              return (
-                <button key={section.id} type="button" onClick={() => setActiveSection(section.id)} className={`settings-nav-item ${activeSection === section.id ? "active" : ""}`}>
-                  <Icon size={17} />
-                  <span><strong>{section.label}</strong><small>{section.description}</small></span>
-                </button>
-              );
-            })}
-          </nav>
+          <Card className="space-y-4 p-6">
+            <h2 className="text-lg font-bold">Profile</h2>
+            <TextField label="Username" value={account?.username ?? ""} disabled readOnly />
+            <TextField
+              label="Email address"
+              value={account?.email ?? ""}
+              disabled
+              readOnly
+              hint="Your username and email can't be changed here."
+            />
+            <TextField
+              label="Display name"
+              autoComplete="name"
+              placeholder="How should StudyHub address you?"
+              value={profile.display_name}
+              onChange={(e) => setProfile({ ...profile, display_name: e.target.value })}
+              error={errors.display_name}
+            />
+            <TextField
+              label="Institution"
+              placeholder="University or school"
+              value={profile.institution}
+              onChange={(e) => setProfile({ ...profile, institution: e.target.value })}
+              error={errors.institution}
+            />
+            <TextField
+              label="Degree or program"
+              value={profile.degree_program}
+              onChange={(e) => setProfile({ ...profile, degree_program: e.target.value })}
+              error={errors.degree_program}
+            />
+            <TextField
+              label="Year of study"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={20}
+              value={profile.year_of_study}
+              onChange={(e) => setProfile({ ...profile, year_of_study: e.target.value })}
+              error={errors.year_of_study}
+            />
+            <TextField
+              label="Country"
+              autoComplete="country-name"
+              value={profile.country}
+              onChange={(e) => setProfile({ ...profile, country: e.target.value })}
+              error={errors.country}
+            />
+            <TextAreaField
+              label="Bio"
+              rows={3}
+              placeholder="A short note about what you are learning."
+              value={profile.bio}
+              onChange={(e) => setProfile({ ...profile, bio: e.target.value })}
+              error={errors.bio}
+            />
 
-          <section className="settings-content">
-            <div className="settings-content-heading">
-              <div><p className="eyebrow">Settings / {active.label}</p><h2>{active.label}</h2></div>
-              {message && <span className="settings-saved">{message}</span>}
+            <div className="space-y-2 border-t border-border pt-4">
+              <p className="font-semibold">Password</p>
+              {account?.email ? (
+                <>
+                  <p className="text-sm text-muted-foreground break-words">
+                    We will email a reset link to {account.email}.
+                  </p>
+                  <Button variant="outline" disabled={resetBusy} onClick={() => void sendResetLink()}>
+                    {resetBusy ? "Sending link..." : "Change password by email"}
+                  </Button>
+                </>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Your account has no email address, so a reset link can&apos;t be sent.
+                </p>
+              )}
+              {resetNote && (
+                <Alert tone={resetNote.tone} role="status">
+                  {resetNote.text}
+                </Alert>
+              )}
             </div>
+          </Card>
 
-            {activeSection === "profile" && (
-              <form onSubmit={saveProfile} className="settings-form">
-                <SettingIntro title="Your profile" description="This information stays private and helps your study desk feel like yours." />
-                <div className="settings-grid">
-                  <Field label="Username"><input value={profile?.username || ""} disabled /></Field>
-                  <Field label="Email"><input value={profile?.email || ""} disabled /></Field>
-                  <Field label="Display name"><input value={profileFields.display_name} onChange={(event) => setProfileFields({ ...profileFields, display_name: event.target.value })} placeholder="How should StudyHub address you?" /></Field>
-                  <Field label="Institution"><input value={profileFields.institution} onChange={(event) => setProfileFields({ ...profileFields, institution: event.target.value })} placeholder="University or school" /></Field>
-                  <Field label="Degree / program"><input value={profileFields.degree_program} onChange={(event) => setProfileFields({ ...profileFields, degree_program: event.target.value })} placeholder="Computer Engineering" /></Field>
-                  <Field label="Year of study"><input type="number" min="1" max="20" value={profileFields.year_of_study || ""} onChange={(event) => setProfileFields({ ...profileFields, year_of_study: event.target.value ? Number(event.target.value) : null })} placeholder="3" /></Field>
-                </div>
-                <Field label="Bio"><textarea value={profileFields.bio} onChange={(event) => setProfileFields({ ...profileFields, bio: event.target.value })} rows={4} placeholder="A short note about what you are learning." /></Field>
-                <SaveButton label="Save profile" />
-              </form>
-            )}
+          <Card className="space-y-5 p-6">
+            <h2 className="text-lg font-bold">Study preferences</h2>
+            <div>
+              <p className="mb-1.5 text-sm font-semibold">Default answer style</p>
+              <Segmented
+                label="Default answer style"
+                value={settings.default_ai_mode}
+                onChange={(value) => setSetting("default_ai_mode", value)}
+                accent={settings.default_ai_mode === "power" ? "purple" : "primary"}
+                options={[
+                  { value: "fast", label: "Quick" },
+                  { value: "power", label: "Deep dive" },
+                ]}
+              />
+              {errors.default_ai_mode && (
+                <p role="alert" className="mt-1.5 text-sm text-danger">
+                  {errors.default_ai_mode}
+                </p>
+              )}
+            </div>
+            <SelectField
+              label="Explanation style"
+              value={settings.explanation_style}
+              onChange={(e) => setSetting("explanation_style", e.target.value as SettingsResponse["explanation_style"])}
+              options={[
+                { value: "simple", label: "Simple" },
+                { value: "balanced", label: "Balanced" },
+                { value: "detailed", label: "Detailed" },
+              ]}
+            />
+            <SelectField
+              label="Answer length"
+              value={settings.answer_length}
+              onChange={(e) => setSetting("answer_length", e.target.value as SettingsResponse["answer_length"])}
+              options={[
+                { value: "concise", label: "Concise" },
+                { value: "balanced", label: "Balanced" },
+                { value: "comprehensive", label: "Comprehensive" },
+              ]}
+            />
+            <Switch
+              label="Exam preparation mode"
+              checked={settings.exam_mode_enabled}
+              onChange={(value) => setSetting("exam_mode_enabled", value)}
+            />
+            <Switch
+              label="Prefer my course materials"
+              checked={settings.prefer_course_material}
+              onChange={(value) => setSetting("prefer_course_material", value)}
+            />
+            <Switch
+              label="Show source references"
+              checked={settings.show_source_references}
+              onChange={(value) => setSetting("show_source_references", value)}
+            />
+          </Card>
 
-            {activeSection === "learning" && (
-              <form onSubmit={saveSettings} className="settings-form">
-                <SettingIntro title="AI tutor preferences" description="Defaults for explanations. You can still ask for a different style in any conversation." />
-                <div className="settings-grid">
-                  <Field label="Default AI mode"><select value={settings.default_ai_mode} onChange={(event) => updateSetting("default_ai_mode", event.target.value as Settings["default_ai_mode"])}><option value="fast">Fast</option><option value="power">Advanced</option></select></Field>
-                  <Field label="Explanation style"><select value={settings.explanation_style} onChange={(event) => updateSetting("explanation_style", event.target.value as Settings["explanation_style"])}><option value="simple">Simple</option><option value="balanced">Balanced</option><option value="detailed">Detailed</option></select></Field>
-                  <Field label="Answer length"><select value={settings.answer_length} onChange={(event) => updateSetting("answer_length", event.target.value as Settings["answer_length"])}><option value="concise">Concise</option><option value="balanced">Balanced</option><option value="comprehensive">Comprehensive</option></select></Field>
-                </div>
-                <Toggle label="Exam preparation mode" description="Prefer definitions, common mistakes, and exam-ready framing." checked={settings.exam_mode_enabled} onChange={(value) => updateSetting("exam_mode_enabled", value)} />
-                <Toggle label="Prefer my course materials" description="Use uploaded documents as the primary source when relevant." checked={settings.prefer_course_material} onChange={(value) => updateSetting("prefer_course_material", value)} />
-                <Toggle label="Show source references" description="Display the documents used to build an answer." checked={settings.show_source_references} onChange={(value) => updateSetting("show_source_references", value)} />
-                <SaveButton label="Save tutor preferences" />
-              </form>
-            )}
+          <Card className="space-y-4 p-6">
+            <h2 className="text-lg font-bold">Study rhythm</h2>
+            <p className="text-sm text-muted-foreground">
+              These set the lengths used by the focus timer in every workspace.
+            </p>
+            {NUMBER_FIELDS.map(([key, label]) => (
+              <TextField
+                key={key}
+                label={label}
+                type="number"
+                inputMode="numeric"
+                min={1}
+                value={numbers[key]}
+                onChange={setNumber(key)}
+                error={errors[key]}
+              />
+            ))}
+            <Switch
+              label="Study reminders"
+              checked={settings.study_reminders_enabled}
+              onChange={(value) => setSetting("study_reminders_enabled", value)}
+            />
+            <Switch
+              label="Email notifications"
+              checked={settings.email_notifications}
+              onChange={(value) => setSetting("email_notifications", value)}
+            />
+            <p className="text-sm text-muted-foreground">
+              These two are saved to your account. StudyHub does not send reminder emails yet.
+            </p>
+          </Card>
 
-            {activeSection === "productivity" && (
-              <form onSubmit={saveSettings} className="settings-form">
-                <SettingIntro title="Study rhythm" description="Set defaults that make focused sessions easier to start and sustain." />
-                <div className="settings-grid settings-grid-numbers">
-                  <Field label="Study duration (minutes)"><input type="number" min="1" value={settings.pomodoro_study_duration} onChange={(event) => updateSetting("pomodoro_study_duration", Number(event.target.value))} /></Field>
-                  <Field label="Short break (minutes)"><input type="number" min="1" value={settings.pomodoro_short_break} onChange={(event) => updateSetting("pomodoro_short_break", Number(event.target.value))} /></Field>
-                  <Field label="Long break (minutes)"><input type="number" min="1" value={settings.pomodoro_long_break} onChange={(event) => updateSetting("pomodoro_long_break", Number(event.target.value))} /></Field>
-                  <Field label="Sessions before long break"><input type="number" min="1" value={settings.pomodoro_sessions_before_long_break} onChange={(event) => updateSetting("pomodoro_sessions_before_long_break", Number(event.target.value))} /></Field>
-                  <Field label="Daily study target (minutes)"><input type="number" min="1" value={settings.daily_study_target_minutes} onChange={(event) => updateSetting("daily_study_target_minutes", Number(event.target.value))} /></Field>
-                </div>
-                <Toggle label="Study reminders" description="Allow StudyHub to use your study target for future reminders." checked={settings.study_reminders_enabled} onChange={(value) => updateSetting("study_reminders_enabled", value)} />
-                <SaveButton label="Save productivity defaults" />
-              </form>
-            )}
+          <Card className="space-y-4 p-6">
+            <h2 className="text-lg font-bold">Appearance</h2>
+            <p className="text-sm text-muted-foreground">The theme changes straight away.</p>
+            <Segmented
+              label="Theme"
+              value={theme}
+              onChange={changeTheme}
+              options={[
+                { value: "system", label: "System" },
+                { value: "dark", label: "Dark" },
+                { value: "light", label: "Light" },
+              ]}
+            />
+            <TextField
+              label="Time zone"
+              placeholder="UTC"
+              value={settings.timezone}
+              onChange={(e) => setSetting("timezone", e.target.value)}
+              error={errors.timezone}
+            />
+          </Card>
 
-            {activeSection === "appearance" && (
-              <form onSubmit={saveSettings} className="settings-form">
-                <SettingIntro title="Appearance" description="Choose the visual rhythm that feels right for long study sessions." />
-                <Field label="Theme"><select value={settings.theme} onChange={(event) => updateSetting("theme", event.target.value as Settings["theme"])}><option value="system">System preference</option><option value="dark">Dark</option><option value="light">Light</option></select></Field>
-                <Field label="Time zone"><input value={settings.timezone} onChange={(event) => updateSetting("timezone", event.target.value)} placeholder="UTC" /></Field>
-                <SaveButton label="Save appearance" />
-              </form>
-            )}
-
-            {activeSection === "privacy" && (
-              <form onSubmit={saveSettings} className="settings-form">
-                <SettingIntro title="Privacy & security" description="Your documents, conversations, and study history are private by default." />
-                <div className="privacy-note"><ShieldCheck size={20} /><p><strong>Your documents stay scoped to your account.</strong><br />Workspace ownership and RAG retrieval are enforced by the backend, not by these interface settings.</p></div>
-                <Toggle label="Email notifications" description="Receive optional account and study updates by email." checked={settings.email_notifications} onChange={(value) => updateSetting("email_notifications", value)} />
-                <p className="settings-muted">Password changes, active sessions, data export, and account deletion will be added to the security center.</p>
-                <SaveButton label="Save privacy preferences" />
-              </form>
-            )}
-          </section>
-        </div>
-      </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" disabled={saving}>
+              {saving ? "Saving..." : "Save changes"}
+            </Button>
+          </div>
+        </form>
+      )}
     </main>
   );
-}
-
-function SettingIntro({ title, description }: { title: string; description: string }) {
-  return <div className="setting-intro"><h3>{title}</h3><p>{description}</p></div>;
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return <label className="settings-field"><span>{label}</span>{children}</label>;
-}
-
-function Toggle({ label, description, checked, onChange }: { label: string; description: string; checked: boolean; onChange: (value: boolean) => void }) {
-  return <label className="settings-toggle"><span><strong>{label}</strong><small>{description}</small></span><input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} /></label>;
-}
-
-function SaveButton({ label }: { label: string }) {
-  return <button className="settings-save" type="submit"><Save size={16} /> {label}</button>;
 }

@@ -1,335 +1,381 @@
 "use client";
-import { useState, useEffect, useCallback } from "react";
+
+import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { authFetch, getAuthToken } from "@/lib/api";
+import { Plus, Trash2 } from "lucide-react";
+
+import { useToast } from "@/components/nimadea/toast";
 import {
-  FolderPlus,
-  Trash2,
-  BookOpen,
-  Clock,
-  BarChart3,
-  Layers3,
-  Target,
-  ArrowRight,
-  X,
-  FileText
-} from "lucide-react";
+  Alert,
+  Button,
+  Card,
+  Dialog,
+  EmptyState,
+  IconButton,
+  ProgressBar,
+  Stepper,
+  TextField,
+} from "@/components/nimadea/ui";
+import { authFetch, getAuthToken } from "@/lib/api";
+import { formatHours, greeting, percent, progressTone } from "@/lib/format";
+import { splitApiErrors } from "@/lib/validation";
 
 type Workspace = {
   id: number;
   name: string;
-  description: string;
+  description: string | null;
   target_hours: number;
   studied_hours: number;
   documents: { id: number; title: string }[];
   created_at: string;
 };
 
+const CONNECT_ERROR = "We couldn't connect. Check your internet connection and try again.";
+
 export default function WorkspacesDashboard() {
   const router = useRouter();
+  const toast = useToast();
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showModal, setShowModal] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [newDesc, setNewDesc] = useState("");
-  const [targetHours, setTargetHours] = useState(10);
-  const [status, setStatus] = useState<{ message: string; type: "success" | "error" } | null>(null);
-  const showToast = useCallback((message: string, type: "success" | "error") => {
-    setStatus({ message, type });
-  }, []);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [deleting, setDeleting] = useState<Workspace | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [welcome, setWelcome] = useState("Welcome back");
 
   const fetchWorkspaces = useCallback(async () => {
     try {
       const res = await authFetch("/api/workspaces/");
-      
       const contentType = res.headers.get("content-type");
       if (res.ok && contentType && contentType.includes("application/json")) {
-        const data = await res.json();
-        setWorkspaces(data);
+        setWorkspaces(await res.json());
+        setLoadError(null);
       } else {
-        showToast("We couldn't load your notebooks. Please try again.", "error");
-        console.error("Expected JSON but received:", contentType);
+        setLoadError("We couldn't load your workspaces. Please try again.");
       }
     } catch (err) {
       console.error(err);
-      showToast("We couldn't connect. Check your internet connection and try again.", "error");
+      setLoadError(CONNECT_ERROR);
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, []);
 
   useEffect(() => {
     if (!getAuthToken()) {
       router.replace("/auth");
       return;
     }
+
     // The request updates state after the external fetch resolves.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchWorkspaces();
+    void fetchWorkspaces();
+
+    // The greeting uses the browser's clock and the profile name, so it is set after mount.
+    void (async () => {
+      try {
+        const res = await authFetch("/api/auth/profile/");
+        if (!res.ok) return;
+        const data: { username: string; profile?: { display_name?: string } } = await res.json();
+        const name = (data.profile?.display_name || data.username || "").trim().split(/\s+/)[0];
+        setWelcome(name ? `${greeting(new Date().getHours())}, ${name}` : greeting(new Date().getHours()));
+      } catch {
+        /* the generic greeting stays */
+      }
+    })();
   }, [fetchWorkspaces, router]);
 
-  const handleCreateWorkspace = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newName.trim()) return;
+  async function confirmDelete() {
+    if (!deleting || deleteBusy) return;
+    const target = deleting;
+    setDeleteBusy(true);
+    try {
+      const res = await authFetch(`/api/workspaces/${target.id}/`, { method: "DELETE" });
+      if (res.ok || res.status === 204) {
+        setWorkspaces((prev) => prev.filter((w) => w.id !== target.id));
+        setDeleting(null);
+        setPageError(null);
+        // Deleting is permanent on the server, so there is no Undo.
+        toast("Workspace deleted.");
+      } else {
+        setDeleting(null);
+        setPageError("We couldn't delete that workspace. Please try again.");
+      }
+    } catch (err) {
+      console.error(err);
+      setDeleting(null);
+      setPageError(CONNECT_ERROR);
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
 
+  const q = query.trim().toLowerCase();
+  const shown = q
+    ? workspaces.filter(
+        (w) => w.name.toLowerCase().includes(q) || (w.description ?? "").toLowerCase().includes(q),
+      )
+    : workspaces;
+
+  const studied = workspaces.reduce((sum, w) => sum + w.studied_hours, 0);
+  const target = workspaces.reduce((sum, w) => sum + w.target_hours, 0);
+  const stats = [
+    { label: "Study time", value: `${formatHours(studied)} h` },
+    { label: "Workspaces", value: String(workspaces.length) },
+    { label: "Documents", value: String(workspaces.reduce((sum, w) => sum + (w.documents?.length || 0), 0)) },
+    { label: "Goal progress", value: `${percent(studied, target)}%` },
+  ];
+
+  return (
+    <main className="mx-auto w-full max-w-[1200px] px-4 py-8 min-[860px]:px-10">
+      <h1 className="text-3xl font-bold break-words">{welcome}</h1>
+
+      {pageError && (
+        <Alert tone="danger" className="mt-4">
+          {pageError}
+        </Alert>
+      )}
+
+      {!loading && !loadError && (
+        <ul className="mt-6 grid grid-cols-2 gap-4 min-[860px]:grid-cols-4" aria-label="Study overview">
+          {stats.map((s) => (
+            <li key={s.label} className="min-w-0">
+              <Card className="h-full p-4">
+                <p className="text-sm text-muted-foreground">{s.label}</p>
+                <p className="mt-1 font-display text-2xl font-bold break-words">{s.value}</p>
+              </Card>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="mt-10 flex flex-wrap items-end justify-between gap-4">
+        <h2 className="text-2xl font-bold">Your workspaces</h2>
+        <div className="flex min-w-0 flex-1 basis-72 flex-wrap items-end justify-end gap-3">
+          <TextField
+            label="Search workspaces"
+            type="search"
+            placeholder="For example: biology"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className="w-full min-[560px]:w-64"
+          />
+          <Button onClick={() => setCreating(true)}>
+            <Plus className="size-5 shrink-0" aria-hidden="true" />
+            New workspace
+          </Button>
+        </div>
+      </div>
+
+      {loading ? (
+        <p role="status" className="mt-4 animate-pulse py-16 text-center text-muted-foreground">
+          Loading your workspaces...
+        </p>
+      ) : loadError ? (
+        <div className="mt-4">
+          <Alert
+            tone="danger"
+            action={
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setLoading(true);
+                  void fetchWorkspaces();
+                }}
+              >
+                Try again
+              </Button>
+            }
+          >
+            {loadError}
+          </Alert>
+        </div>
+      ) : workspaces.length === 0 ? (
+        <div className="mt-4">
+          <EmptyState action={<Button onClick={() => setCreating(true)}>Create a workspace</Button>}>
+            You have no workspaces yet. Create one to start studying.
+          </EmptyState>
+        </div>
+      ) : shown.length === 0 ? (
+        <div className="mt-4">
+          <EmptyState
+            action={
+              <Button variant="outline" onClick={() => setQuery("")}>
+                Clear search
+              </Button>
+            }
+          >
+            No workspaces match that search.
+          </EmptyState>
+        </div>
+      ) : (
+        <ul className="mt-4 grid grid-cols-1 gap-4 min-[560px]:grid-cols-2 min-[860px]:grid-cols-3">
+          {shown.map((w) => {
+            const pct = percent(w.studied_hours, w.target_hours);
+            const fileCount = w.documents?.length || 0;
+            return (
+              <li key={w.id} className="min-w-0">
+                <Card className="relative flex h-full flex-col p-5 transition-colors duration-150 hover:border-border-strong">
+                  <div className="flex items-start gap-2">
+                    <h3 className="min-w-0 flex-1 text-lg font-bold break-words">
+                      <Link
+                        href={`/workspaces/${w.id}`}
+                        className="rounded-[6px] after:absolute after:inset-0 after:rounded-[18px]"
+                      >
+                        {w.name}
+                      </Link>
+                    </h3>
+                    <IconButton
+                      tone="danger"
+                      aria-label={`Delete workspace ${w.name}`}
+                      className="relative z-10 -mr-2 -mt-2"
+                      onClick={() => setDeleting(w)}
+                    >
+                      <Trash2 className="size-5" aria-hidden="true" />
+                    </IconButton>
+                  </div>
+                  <p className="mt-1 line-clamp-2 break-words text-muted-foreground">
+                    {w.description || "No description yet."}
+                  </p>
+                  <div className="mt-auto pt-4">
+                    <p className="flex justify-between gap-2 text-sm">
+                      <span className="min-w-0">
+                        {formatHours(w.studied_hours)} of {w.target_hours} hours
+                      </span>
+                      <span className="shrink-0 font-semibold">{pct}%</span>
+                    </p>
+                    <ProgressBar className="mt-2" value={pct} tone={progressTone(pct)} label={`Study goal for ${w.name}`} />
+                    <p className="mt-3 text-sm text-muted-foreground">
+                      {fileCount} {fileCount === 1 ? "document" : "documents"}
+                    </p>
+                  </div>
+                </Card>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {creating && (
+        <NewWorkspaceDialog
+          onClose={() => setCreating(false)}
+          onCreated={async () => {
+            setCreating(false);
+            setPageError(null);
+            await fetchWorkspaces();
+            toast("Workspace created. Open it to add documents.");
+          }}
+        />
+      )}
+
+      <Dialog
+        open={deleting !== null}
+        onClose={() => {
+          if (!deleteBusy) setDeleting(null);
+        }}
+        title="Delete this workspace?"
+        footer={
+          <>
+            <Button variant="outline" disabled={deleteBusy} onClick={() => setDeleting(null)}>
+              Keep it
+            </Button>
+            <Button variant="danger" disabled={deleteBusy} onClick={confirmDelete}>
+              {deleteBusy ? "Deleting..." : "Delete workspace"}
+            </Button>
+          </>
+        }
+      >
+        <p className="break-words">
+          This permanently removes <span className="font-semibold">{deleting?.name}</span> with its documents and chats.
+          It cannot be undone.
+        </p>
+      </Dialog>
+    </main>
+  );
+}
+
+function NewWorkspaceDialog({ onClose, onCreated }: { onClose: () => void; onCreated: () => Promise<void> }) {
+  const formId = useId();
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [targetHours, setTargetHours] = useState(10);
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    setFormError(null);
+    if (!title.trim()) {
+      setNameError("Give the workspace a title.");
+      return;
+    }
+    setNameError(null);
+    setBusy(true);
     try {
       const res = await authFetch("/api/workspaces/", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: newName,
-          description: newDesc,
-          target_hours: targetHours,
-        }),
+        body: JSON.stringify({ name: title.trim(), description: description.trim(), target_hours: targetHours }),
       });
-
       if (res.ok) {
-        setNewName("");
-        setNewDesc("");
-        setTargetHours(10);
-        setShowModal(false);
-        await fetchWorkspaces();
-        showToast("Notebook created successfully!", "success");
-      } else {
-        showToast("Failed to create notebook.", "error");
+        await onCreated();
+        return;
       }
+      const data = await res.json().catch(() => null);
+      const parsed = splitApiErrors(data, ["name"], "We couldn't create the workspace. Please try again.");
+      setNameError(parsed.fields.name ?? null);
+      setFormError(parsed.form);
     } catch (err) {
       console.error(err);
-      showToast("We couldn't connect. Check your internet connection and try again.", "error");
+      setFormError(CONNECT_ERROR);
+    } finally {
+      setBusy(false);
     }
-  };
-
-  const handleDeleteWorkspace = async (id: number, e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-
-    if (!confirm("Are you sure you want to delete this notebook and all its indexed files?")) {
-      return;
-    }
-
-    try {
-      const res = await authFetch(`/api/workspaces/${id}/`, {
-        method: "DELETE",
-      });
-
-      if (res.ok || res.status === 204) {
-        setWorkspaces((prev) => prev.filter((w) => w.id !== id));
-        showToast("Notebook deleted successfully.", "success");
-      } else {
-        showToast("Failed to delete notebook.", "error");
-      }
-    } catch (err) {
-      console.error(err);
-      showToast("We couldn't connect. Check your internet connection and try again.", "error");
-    }
-  };
-
-  const totalStudiedHours = workspaces.reduce((total, workspace) => total + workspace.studied_hours, 0);
-  const totalTargetHours = workspaces.reduce((total, workspace) => total + workspace.target_hours, 0);
-  const totalDocuments = workspaces.reduce((total, workspace) => total + (workspace.documents?.length || 0), 0);
-  const overallProgress = totalTargetHours > 0 ? Math.min(Math.round((totalStudiedHours / totalTargetHours) * 100), 100) : 0;
+  }
 
   return (
-    <main className="dashboard-page min-h-screen bg-appDark text-appText p-6 md:p-12">
-      <div className="max-w-6xl mx-auto">
-        {/* Header */}
-        <div className="dashboard-hero flex flex-col md:flex-row justify-between items-start md:items-end gap-6 mb-8 border-b border-slate-800 pb-8">
-          <div>
-            <p className="eyebrow">Overview</p>
-            <h1 className="text-4xl md:text-5xl font-bold tracking-tight text-slate-100">Your study desk</h1>
-            <p className="text-slate-400 text-sm mt-3 max-w-xl">
-              A focused view of your notebooks, momentum, and the material waiting for your next session.
-            </p>
-          </div>
-          <button
-            onClick={() => setShowModal(true)}
-            className="flex items-center gap-2 bg-brandBlue hover:bg-brandBlue/85 text-white px-5 py-3 rounded-xl font-semibold transition shadow-lg cursor-pointer"
-          >
-            <FolderPlus size={20} />
-            <span>New notebook</span>
-          </button>
-        </div>
-
-        {status && (
-          <div className={`inline-status ${status.type}`} role="status">
-            {status.message}
-          </div>
-        )}
-
-        <section className="dashboard-stats grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-10" aria-label="Study overview">
-          <div className="dashboard-stat">
-            <span className="dashboard-stat-icon"><Layers3 size={17} /></span>
-            <div><small>Notebooks</small><strong>{workspaces.length}</strong><span className="dashboard-stat-note">active spaces</span></div>
-          </div>
-          <div className="dashboard-stat">
-            <span className="dashboard-stat-icon"><Clock size={17} /></span>
-            <div><small>Study time</small><strong>{totalStudiedHours.toFixed(1)}h</strong><span className="dashboard-stat-note">logged so far</span></div>
-          </div>
-          <div className="dashboard-stat">
-            <span className="dashboard-stat-icon"><Target size={17} /></span>
-            <div><small>Goal progress</small><strong>{overallProgress}%</strong><span className="dashboard-stat-note">{totalTargetHours.toFixed(0)}h target</span></div>
-          </div>
-          <div className="dashboard-stat">
-            <span className="dashboard-stat-icon"><BarChart3 size={17} /></span>
-            <div><small>Knowledge base</small><strong>{totalDocuments}</strong><span className="dashboard-stat-note">documents indexed</span></div>
-          </div>
-        </section>
-
-        {/* Workspaces Content Grid */}
-        {loading ? (
-          <div className="text-center py-20 text-slate-500 animate-pulse">
-            Loading your study notebooks...
-          </div>
-        ) : workspaces.length === 0 ? (
-          <div className="text-center py-20 bg-appGray/40 border border-slate-800 rounded-2xl p-8">
-            <BookOpen size={48} className="mx-auto text-slate-600 mb-3" />
-            <h3 className="text-lg font-medium text-slate-300">No notebooks created yet</h3>
-            <p className="text-sm text-slate-500 mb-5 max-w-sm mx-auto">
-              Create your first subject folder to start organizing study materials and interacting with the local AI.
-            </p>
-            <button
-              onClick={() => setShowModal(true)}
-              className="bg-brandBlue text-white px-5 py-2.5 rounded-xl text-sm font-medium hover:bg-brandBlue/80 transition cursor-pointer"
-            >
-              Create First Notebook
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {workspaces.map((ws) => {
-              const progress =
-                ws.target_hours > 0
-                  ? Math.min(Math.round((ws.studied_hours / ws.target_hours) * 100), 100)
-                  : 0;
-
-              return (
-                <Link
-                  key={ws.id}
-                  href={`/workspaces/${ws.id}`}
-                  className="bg-appGray border border-slate-700/60 rounded-2xl p-6 hover:border-brandBlue transition-all shadow-xl flex flex-col justify-between group relative cursor-pointer"
-                >
-                  <div>
-                    <div className="flex justify-between items-start gap-2 mb-3">
-                      <h3 className="text-xl font-semibold text-slate-100 group-hover:text-brandBlue transition truncate">
-                        {ws.name}
-                      </h3>
-                      <button
-                        onClick={(e) => handleDeleteWorkspace(ws.id, e)}
-                        className="text-slate-500 hover:text-red-400 p-1.5 rounded-lg hover:bg-slate-800 transition cursor-pointer"
-                        title="Delete Notebook"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
-                    <p className="text-sm text-slate-400 line-clamp-2 mb-6">
-                      {ws.description || "No notebook description provided."}
-                    </p>
-                  </div>
-
-                  <div>
-                    {/* Hours Progress Bar */}
-                    <div className="mb-4">
-                      <div className="flex justify-between text-xs text-slate-400 mb-1.5">
-                        <span className="flex items-center gap-1">
-                          <Clock size={13} className="text-brandBlue" /> Studied: {Number(ws.studied_hours.toFixed(2))}h / {ws.target_hours}h
-                        </span>
-                        <span className="font-semibold text-slate-300">{progress}%</span>
-                      </div>
-                      <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
-                        <div
-                          className="bg-successGreen h-full transition-all duration-500"
-                          style={{ width: `${progress}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex justify-between items-center pt-4 border-t border-slate-700/50 text-xs text-slate-400">
-                      <span className="flex items-center gap-1.5">
-                        <FileText size={14} className="text-brandBlue" />
-                        {ws.documents?.length || 0} files indexed
-                      </span>
-                      <span className="flex items-center gap-1 text-brandBlue font-medium group-hover:translate-x-1 transition-transform">
-                        Open Notebook <ArrowRight size={14} />
-                      </span>
-                    </div>
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* Create Workspace Modal */}
-      {showModal && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-appGray border border-slate-700 rounded-2xl w-full max-w-md p-6 shadow-2xl relative">
-            <button
-              onClick={() => setShowModal(false)}
-              className="absolute top-5 right-5 text-slate-400 hover:text-white"
-            >
-              <X size={18} />
-            </button>
-            <h2 className="text-xl font-bold mb-4 text-slate-100">Create Subject Notebook</h2>
-            <form onSubmit={handleCreateWorkspace} className="space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">
-                  Notebook / Subject Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="e.g. Distributed Systems"
-                  className="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-sm text-slate-100 focus:outline-none focus:border-brandBlue"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">
-                  Description (Optional)
-                </label>
-                <textarea
-                  value={newDesc}
-                  onChange={(e) => setNewDesc(e.target.value)}
-                  placeholder="Topics, lecture notes, syllabus..."
-                  rows={3}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-sm text-slate-100 focus:outline-none focus:border-brandBlue"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">
-                  Target Study Hours
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  value={targetHours}
-                  onChange={(e) => setTargetHours(Number(e.target.value))}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-sm text-slate-100 focus:outline-none focus:border-brandBlue"
-                />
-              </div>
-              <div className="flex justify-end gap-3 pt-4">
-                <button
-                  type="button"
-                  onClick={() => setShowModal(false)}
-                  className="px-4 py-2 rounded-xl text-sm font-medium bg-slate-800 text-slate-300 hover:bg-slate-700 transition cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl text-sm font-medium bg-aiPurple text-white hover:bg-aiPurple/80 transition cursor-pointer"
-                >
-                  Create Notebook
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-    </main>
+    <Dialog
+      open
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      title="New workspace"
+      footer={
+        <>
+          <Button variant="outline" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" form={formId} disabled={busy}>
+            {busy ? "Creating..." : "Create workspace"}
+          </Button>
+        </>
+      }
+    >
+      <form id={formId} noValidate onSubmit={submit} className="space-y-4">
+        {formError && <Alert tone="danger">{formError}</Alert>}
+        <TextField
+          label="Workspace title"
+          placeholder="e.g. Distributed Systems"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          error={nameError}
+          maxLength={255}
+        />
+        <TextField
+          label="Description (optional)"
+          placeholder="Topics, lecture notes, syllabus..."
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          maxLength={160}
+        />
+        <Stepper label="Target study hours" value={targetHours} onChange={setTargetHours} max={500} />
+      </form>
+    </Dialog>
   );
 }
