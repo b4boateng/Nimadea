@@ -19,28 +19,35 @@ import "katex/dist/katex.min.css";
 
 import {
   UploadCloud,
+  ArrowUp,
+  Paperclip,
+  CircleAlert,
   FileText,
-  Send,
   Trash2,
-  Bot,
-  User,
-  ArrowLeft,
-  CheckSquare,
-  Square,
-  Clock,
-  CheckCheck,
-  Menu,
-  X,
+  ChevronLeft,
   ListChecks,
   Layers,
   Eraser,
   ChevronDown,
 } from "lucide-react";
 
-import { FlashcardDeck, FlashcardSetup, type FlashcardData } from "@/components/Flashcards";
-import { QuizCard, QuizSetup, type Difficulty, type QuizData } from "@/components/Quiz";
+import { FlashcardSetup, type FlashcardData } from "@/components/Flashcards";
+import { QuizSetup, type Difficulty, type QuizData } from "@/components/Quiz";
+import { FlashcardsView, QuizView } from "@/components/nimadea/study-tools";
 import WorkspaceStudyTimer from "@/components/WorkspaceStudyTimer";
+import { useChatSidebar } from "@/components/nimadea/sidebar-context";
+import { useToast } from "@/components/nimadea/toast";
+import { Alert, Button, Chip, Dialog, IconButton, ProgressBar, Segmented } from "@/components/nimadea/ui";
+import {
+  AnswerMessage,
+  ChatSidebar,
+  StudentMessage,
+  WaitingCard,
+  type Pending,
+  type SourceItem,
+} from "@/components/nimadea/workspace-parts";
 import { authFetch, errorMessage, getAuthToken } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 const OPTIONS_STORAGE_KEY = "nimadea-composer-options-open";
 
@@ -54,12 +61,6 @@ type Message = {
   sources?: SourceType[];
   quiz?: QuizData;
   flashcards?: FlashcardData;
-};
-
-const GREETING: Message = {
-  role: "ai",
-  content:
-    "Hello! Upload or check the documents in the sidebar that you would like me to reference, then ask your question.",
 };
 
 type SourceType = {
@@ -146,6 +147,34 @@ function AIResponse({
 }
 
 /* =========================================================
+   QUIZ / FLASHCARD ENTRY IN THE CHAT
+========================================================= */
+
+function StudyEntry({
+  title,
+  detail,
+  action,
+  onOpen,
+}: {
+  title: string;
+  detail: string;
+  action: string;
+  onOpen: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <p className="min-w-0 flex-1 basis-48 break-words">
+        <span className="font-semibold capitalize">{title}</span>
+        <span className="text-muted-foreground"> · {detail}</span>
+      </p>
+      <Button size="sm" variant="outline" onClick={onOpen}>
+        {action}
+      </Button>
+    </div>
+  );
+}
+
+/* =========================================================
    MAIN PAGE
 ========================================================= */
 
@@ -168,12 +197,33 @@ export default function WorkspaceChatPage({
   const [loadingWorkspace, setLoadingWorkspace] =
     useState(true);
 
-  const [messages, setMessages] = useState<Message[]>([GREETING]);
+  const [messages, setMessages] = useState<Message[]>([]);
 
   const [input, setInput] = useState("");
 
-  const [isTyping, setIsTyping] =
-    useState(false);
+  // A question is waiting for its answer while `pending` is set.
+  const [pending, setPending] = useState<Pending | null>(null);
+  const isTyping = pending !== null;
+  const abortRef = useRef<AbortController | null>(null);
+
+  const [failure, setFailure] =
+    useState<{ question: string; message: string } | null>(null);
+  const [openSource, setOpenSource] =
+    useState<{ message: number; index: number } | null>(null);
+  const [uploadProblem, setUploadProblem] = useState<string | null>(null);
+  const [uploadingName, setUploadingName] = useState<string | null>(null);
+  const [manageOpen, setManageOpen] = useState(false);
+  const [deletingDoc, setDeletingDoc] = useState<DocumentType | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const inputId = useId();
+  const helperId = useId();
+  const usingId = useId();
+  // The step-through quiz or flashcard view that replaces the chat while it is open.
+  const [studyView, setStudyView] = useState<
+    { kind: "quiz"; quiz: QuizData } | { kind: "flashcards"; deck: FlashcardData } | null
+  >(null);
+  const [clearOpen, setClearOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
 
   const [quizOpen, setQuizOpen] =
     useState(false);
@@ -196,8 +246,8 @@ export default function WorkspaceChatPage({
   const [uploading, setUploading] =
     useState(false);
 
-  const [mobileSidebarOpen, setMobileSidebarOpen] =
-    useState(false);
+  const toast = useToast();
+  const { setAvailable, open: sidebarOpen, setOpen: setSidebarOpen } = useChatSidebar();
   const [status, setStatus] = useState<{ message: string; type: "success" | "error" } | null>(null);
 
   // Collapsible composer options. null = not known yet (render collapsed
@@ -219,9 +269,26 @@ export default function WorkspaceChatPage({
      TOAST
   ======================================================= */
 
+  // Successes use the shared toast; errors stay on screen until replaced or dismissed.
   const showToast = useCallback((message: string, type: "success" | "error") => {
-    setStatus({ message, type });
-  }, []);
+    if (type === "success") {
+      setStatus(null);
+      toast(message);
+    } else {
+      setStatus({ message, type });
+    }
+  }, [toast]);
+
+  // Tell the header this page has a chat history drawer, and stop any pending answer on leave.
+  useEffect(() => {
+    // The header lives in the layout, so it learns about this page through context.
+    setAvailable(true);
+    return () => {
+      setAvailable(false);
+      setSidebarOpen(false);
+      abortRef.current?.abort();
+    };
+  }, [setAvailable, setSidebarOpen]);
 
   // Saved choice wins; otherwise open from 860px wide.
   useEffect(() => {
@@ -249,13 +316,6 @@ export default function WorkspaceChatPage({
       /* storage unavailable: the choice just won't persist */
     }
   };
-
-  // Success messages clear themselves; errors stay until replaced.
-  useEffect(() => {
-    if (status?.type !== "success") return;
-    const timer = window.setTimeout(() => setStatus(null), 4000);
-    return () => window.clearTimeout(timer);
-  }, [status]);
 
   /* =======================================================
      FETCH WORKSPACE
@@ -360,16 +420,15 @@ export default function WorkspaceChatPage({
         const res = await authFetch(`/api/workspaces/${workspaceId}/messages/`);
         const history = await res.json().catch(() => null);
         if (!cancelled && res.ok && Array.isArray(history) && history.length > 0) {
-          setMessages([
-            GREETING,
-            ...history.map((item: Message) => ({
+          setMessages(
+            history.map((item: Message) => ({
               role: item.role,
               content: item.content || "",
               sources: item.sources || undefined,
               quiz: item.quiz || undefined,
               flashcards: item.flashcards || undefined,
             })),
-          ]);
+          );
         }
       } catch (error) {
         // The chat still works without its history.
@@ -383,12 +442,34 @@ export default function WorkspaceChatPage({
     };
   }, [workspaceId]);
 
-  const handleClearChat = async () => {
-    if (!window.confirm("Clear this notebook's chat, quizzes and flashcards? This can't be undone.")) return;
+  // Start in the answer style saved on the Settings page.
+  useEffect(() => {
+    if (!getAuthToken()) return;
+    let cancelled = false;
+    authFetch("/api/auth/settings/")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && (data?.default_ai_mode === "fast" || data?.default_ai_mode === "power")) {
+          setMode(data.default_ai_mode);
+        }
+      })
+      .catch(() => {
+        // The built-in default (Quick) is fine without settings.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const confirmClearChat = async () => {
+    if (clearing) return;
+    setClearing(true);
     try {
       const res = await authFetch(`/api/workspaces/${workspaceId}/messages/`, { method: "DELETE" });
       if (res.ok) {
-        setMessages([GREETING]);
+        setMessages([]);
+        setFailure(null);
+        setOpenSource(null);
         showToast("Chat cleared.", "success");
       } else {
         showToast("We couldn't clear the chat. Please try again.", "error");
@@ -396,6 +477,9 @@ export default function WorkspaceChatPage({
     } catch (error) {
       console.error("Clear chat error:", error);
       showToast("We couldn't connect. Check your internet connection and try again.", "error");
+    } finally {
+      setClearing(false);
+      setClearOpen(false);
     }
   };
 
@@ -407,7 +491,7 @@ export default function WorkspaceChatPage({
     chatEndRef.current?.scrollIntoView({
       behavior: "smooth",
     });
-  }, [messages, isTyping, generatingQuiz, generatingCards]);
+  }, [messages, isTyping, failure, generatingQuiz, generatingCards]);
 
   /* =======================================================
      DOCUMENT SELECTION
@@ -452,126 +536,89 @@ export default function WorkspaceChatPage({
      FILE UPLOAD
   ======================================================= */
 
+  const pickFile = () => fileInputRef.current?.click();
+
   const handleFileUpload = async (
     event: React.ChangeEvent<HTMLInputElement>
   ) => {
-    const file =
-      event.target.files?.[0];
+    const file = event.target.files?.[0];
+
+    // Clearing the input lets the same file be chosen again after an error.
+    event.target.value = "";
 
     if (!file) {
       return;
     }
 
     const formData = new FormData();
+    formData.append("file", file);
+    formData.append("workspace_id", workspaceId);
 
-    formData.append(
-      "file",
-      file
-    );
-
-    formData.append(
-      "workspace_id",
-      workspaceId
-    );
-
+    setUploadProblem(null);
     setUploading(true);
+    setUploadingName(file.name);
 
     try {
-      const res = await authFetch(
-        "/api/upload/",
-        {
-          method: "POST",
-          body: formData,
-        }
-      );
+      const res = await authFetch("/api/upload/", {
+        method: "POST",
+        body: formData,
+      });
 
       if (res.ok) {
-        showToast(
-          "Document indexed successfully!",
-          "success"
-        );
-
+        showToast("Document indexed successfully!", "success");
         await fetchWorkspace();
       } else {
-        showToast(
-          "We couldn't upload that file. Please try again.",
-          "error"
+        const data = await res.json().catch(() => null);
+        setUploadProblem(
+          errorMessage(data, "We couldn't upload that file. Please try again.")
         );
       }
     } catch (error) {
-      console.error(
-        "Upload error:",
-        error
+      console.error("Upload error:", error);
+      setUploadProblem(
+        "We couldn't connect. Check your internet connection and try again."
       );
+    } finally {
+      setUploading(false);
+      setUploadingName(null);
+    }
+  };
 
+  /* =======================================================
+     DELETE DOCUMENT (permanent, so it is confirmed in a dialog)
+  ======================================================= */
+
+  const confirmDeleteDocument = async () => {
+    if (!deletingDoc || deleteBusy) {
+      return;
+    }
+
+    const documentId = deletingDoc.id;
+    setDeleteBusy(true);
+
+    try {
+      const res = await authFetch(`/api/documents/${documentId}/`, {
+        method: "DELETE",
+      });
+
+      if (res.ok || res.status === 204) {
+        showToast("Document deleted.", "success");
+        setSelectedDocIds((previous) =>
+          previous.filter((id) => id !== documentId)
+        );
+        await fetchWorkspace();
+      } else {
+        showToast("Failed to delete document.", "error");
+      }
+    } catch (error) {
+      console.error("Delete document error:", error);
       showToast(
         "We couldn't connect. Check your internet connection and try again.",
         "error"
       );
     } finally {
-      setUploading(false);
-
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
-    }
-  };
-
-  /* =======================================================
-     DELETE DOCUMENT
-  ======================================================= */
-
-  const handleDeleteDocument = async (
-    documentId: number
-  ) => {
-    const confirmed = window.confirm(
-      "Are you sure you want to delete this document from the notebook?"
-    );
-
-    if (!confirmed) {
-      return;
-    }
-
-    try {
-      const res = await authFetch(
-        `/api/documents/${documentId}/`,
-        {
-          method: "DELETE",
-        }
-      );
-
-      if (
-        res.ok ||
-        res.status === 204
-      ) {
-        showToast(
-          "Document deleted.",
-          "success"
-        );
-
-        setSelectedDocIds((previous) =>
-          previous.filter(
-            (id) => id !== documentId
-          )
-        );
-
-        await fetchWorkspace();
-      } else {
-        showToast(
-          "Failed to delete document.",
-          "error"
-        );
-      }
-    } catch (error) {
-      console.error(
-        "Delete document error:",
-        error
-      );
-
-      showToast(
-        "We couldn't connect. Check your internet connection and try again.",
-        "error"
-      );
+      setDeleteBusy(false);
+      setDeletingDoc(null);
     }
   };
 
@@ -579,145 +626,155 @@ export default function WorkspaceChatPage({
      SEND AI QUERY
   ======================================================= */
 
-  const handleSendMessage = async (
-    event: React.FormEvent
-  ) => {
-    event.preventDefault();
+  const removeQuestion = (question: string) =>
+    setMessages((previous) => {
+      const at = previous.map((m) => m.role === "user" && m.content === question).lastIndexOf(true);
+      return at < 0 ? previous : previous.filter((_, i) => i !== at);
+    });
 
-    if (
-      !input.trim() ||
-      isTyping ||
-      generatingQuiz
-    ) {
+  const sendQuestion = async (question: string) => {
+    if (!question.trim() || isTyping || generatingQuiz || generatingCards) {
       return;
     }
 
-    if (
-      selectedDocIds.length === 0
-    ) {
-      showToast(
-        "Please check at least one document in the sidebar.",
-        "error"
-      );
-
+    if (selectedDocIds.length === 0) {
+      showToast("Please check at least one document in the sidebar.", "error");
       return;
     }
 
-    const userQuery =
-      input.trim();
+    const userQuery = question.trim();
+    const controller = new AbortController();
+    abortRef.current = controller;
 
+    setFailure(null);
     setInput("");
+    setMessages((previous) => [...previous, { role: "user", content: userQuery }]);
+    setPending({
+      question: userQuery,
+      deep: mode === "power",
+      startedAt: Date.now(),
+      documents: selectedDocIds.length,
+    });
 
-    setMessages((previous) => [
-      ...previous,
-      {
-        role: "user",
-        content: userQuery,
-      },
-    ]);
-
-    setIsTyping(true);
+    // The question goes back into the box so it can be tried again.
+    const fail = (message: string) => {
+      removeQuestion(userQuery);
+      setInput(userQuery);
+      setFailure({ question: userQuery, message });
+    };
 
     try {
-      const res = await authFetch(
-        "/api/ai-query/",
-        {
-          method: "POST",
+      const res = await authFetch("/api/ai-query/", {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          query: userQuery,
+          document_ids: selectedDocIds,
+          workspace_id: Number(workspaceId),
+          mode,
+        }),
+      });
 
-          headers: {
-            "Content-Type":
-              "application/json",
+      const contentType = res.headers.get("content-type");
 
-            Accept:
-              "application/json",
-          },
-
-          body: JSON.stringify({
-            query: userQuery,
-            document_ids:
-              selectedDocIds,
-            workspace_id:
-              Number(workspaceId),
-            mode,
-          }),
-        }
-      );
-
-      const contentType =
-        res.headers.get(
-          "content-type"
-        );
-
-      if (
-        contentType?.includes(
-          "application/json"
-        )
-      ) {
-        const data =
-          await res.json();
+      if (contentType?.includes("application/json")) {
+        const data = await res.json();
 
         if (res.ok) {
-          setMessages(
-            (previous) => [
-              ...previous,
-              {
-                role: "ai",
-                content:
-                  data.ai_response ||
-                  "I couldn't come up with an answer to that. Try rewording your question.",
-                sources: data.sources || [],
-              },
-            ]
-          );
-        } else {
-          setMessages(
-            (previous) => [
-              ...previous,
-              {
-                role: "ai",
-                content:
-                  data.error ||
-                  "Something went wrong. Please try again.",
-              },
-            ]
-          );
-        }
-      } else {
-        console.error(
-          "Server returned non-JSON response:",
-          res.status
-        );
-
-        setMessages(
-          (previous) => [
+          setMessages((previous) => [
             ...previous,
             {
               role: "ai",
               content:
-                "Something went wrong. Please try again.",
+                data.ai_response ||
+                "I couldn't come up with an answer to that. Try rewording your question.",
+              sources: data.sources || [],
             },
-          ]
-        );
+          ]);
+        } else {
+          fail(data.error || "Something went wrong. Please try again.");
+        }
+      } else {
+        console.error("Server returned non-JSON response:", res.status);
+        fail("Something went wrong. Please try again.");
       }
     } catch (error) {
-      console.error(
-        "AI query error:",
-        error
-      );
-
-      setMessages(
-        (previous) => [
-          ...previous,
-          {
-            role: "ai",
-            content:
-              "We couldn't connect. Check your internet connection and try again.",
-          },
-        ]
-      );
+      // Stop already put the question back; nothing else to show.
+      if (controller.signal.aborted) return;
+      console.error("AI query error:", error);
+      fail("We couldn't connect. Check your internet connection and try again.");
     } finally {
-      setIsTyping(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setPending(null);
+      }
     }
+  };
+
+  const handleSendMessage = (event: React.FormEvent) => {
+    event.preventDefault();
+    void sendQuestion(input);
+  };
+
+  // Really cancels the request. The server may still finish and save that answer.
+  const stopAnswer = () => {
+    const question = pending?.question;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setPending(null);
+    if (question) {
+      removeQuestion(question);
+      setInput(question);
+    }
+    toast("Stopped. Your question is back in the box.");
+  };
+
+  const copyAnswer = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("Answer copied");
+    } catch {
+      toast("Could not copy. Select the answer text and copy it yourself.");
+    }
+  };
+
+  // The flashcard flow generates from the selected documents, so this opens its setup panel.
+  const openFlashcardSetup = () => {
+    setQuizOpen(false);
+    setFlashcardsOpen(true);
+    setOptionsOpen(true);
+  };
+
+  const jumpToQuestion = (index: number) => {
+    setSidebarOpen(false);
+    document.getElementById(`message-${index}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const sourceItems = (sources: SourceType[] | undefined): SourceItem[] => {
+    const seen = new Set<string>();
+    const items: SourceItem[] = [];
+    for (const source of sources ?? []) {
+      const key = [source.document_id, source.section, source.subsection, source.page_number].join("|");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const title =
+        workspace?.documents.find((d) => d.id === source.document_id)?.title ??
+        `Document ${source.document_id}`;
+      const details = [{ name: "Document", value: title }];
+      if (source.section) details.push({ name: "Section", value: source.section });
+      if (source.subsection) details.push({ name: "Subsection", value: source.subsection });
+      if (source.page_number) details.push({ name: "Page", value: String(source.page_number) });
+      items.push({
+        key,
+        label: `${title}${source.section ? `, ${source.section}` : ""}${source.page_number ? `, page ${source.page_number}` : ""}`,
+        details,
+      });
+    }
+    return items;
   };
 
   /* =======================================================
@@ -749,11 +806,10 @@ export default function WorkspaceChatPage({
       const data = await res.json().catch(() => null);
 
       if (res.ok && data?.questions) {
-        reply({
-          content: "",
-          quiz: { difficulty, hideAnswers, questions: data.questions },
-        });
+        const quiz: QuizData = { difficulty, hideAnswers, questions: data.questions };
+        reply({ content: "", quiz });
         setQuizOpen(false);
+        setStudyView({ kind: "quiz", quiz });
       } else {
         reply({
           content: errorMessage(data, "Something went wrong. Please try again."),
@@ -790,8 +846,10 @@ export default function WorkspaceChatPage({
       const data = await res.json().catch(() => null);
 
       if (res.ok && data?.cards) {
-        reply({ content: "", flashcards: { cards: data.cards } });
+        const deck: FlashcardData = { cards: data.cards };
+        reply({ content: "", flashcards: deck });
         setFlashcardsOpen(false);
+        setStudyView({ kind: "flashcards", deck });
       } else {
         reply({ content: errorMessage(data, "Something went wrong. Please try again.") });
       }
@@ -836,9 +894,9 @@ export default function WorkspaceChatPage({
 
   if (loadingWorkspace) {
     return (
-      <main className="min-h-screen bg-appDark text-slate-400 flex items-center justify-center">
+      <main className="flex min-h-[50vh] items-center justify-center text-muted-foreground">
         <p className="animate-pulse">
-          Loading notebook workspace...
+          Loading workspace...
         </p>
       </main>
     );
@@ -849,721 +907,581 @@ export default function WorkspaceChatPage({
   ======================================================= */
 
   return (
-    <main className="workspace-page flex h-screen bg-appDark text-appText overflow-hidden relative">
+    <div className="flex h-[calc(100dvh-64px)] overflow-hidden">
 
-      {/* ===================================================
-          MOBILE SIDEBAR OVERLAY
-      =================================================== */}
-
-      {mobileSidebarOpen && (
-        <div
-          onClick={() =>
-            setMobileSidebarOpen(false)
-          }
-          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-30 md:hidden"
-        />
-      )}
-
-      {/* ===================================================
-          SIDEBAR
-      =================================================== */}
-
-      <aside
-        className={`workspace-sidebar fixed md:static inset-y-0 left-0 z-40 w-80 bg-appGray border-r border-slate-800 flex flex-col justify-between transform transition-transform duration-300 ${
-          mobileSidebarOpen
-            ? "translate-x-0"
-            : "-translate-x-full md:translate-x-0"
-        }`}
+      <ChatSidebar
+        questions={messages.flatMap((m, index) =>
+          m.role === "user" ? [{ index, text: m.content }] : []
+        )}
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        onNewChat={() => {
+          setSidebarOpen(false);
+          setClearOpen(true);
+        }}
+        onSelectQuestion={jumpToQuestion}
+        newChatDisabled={messages.length === 0 || isTyping || generatingQuiz || generatingCards}
       >
+      </ChatSidebar>
 
-        {/* -----------------------------------------------
-            WORKSPACE HEADER
-        ------------------------------------------------ */}
+      <main className="workspace-main flex min-w-0 flex-1 flex-col" inert={sidebarOpen}>
 
-        <div className="p-5 border-b border-slate-800">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".pdf,.txt,.md,.csv"
+          className="hidden"
+          tabIndex={-1}
+          aria-label="Choose a document to upload"
+          onChange={handleFileUpload}
+        />
 
-          <div className="flex justify-between items-center mb-3">
-
-            <Link
-              href="/"
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-brandBlue hover:underline"
-            >
-              <ArrowLeft size={14} />
-              Back to Notebooks
-            </Link>
-
-            <button
-              type="button"
-              onClick={() =>
-                setMobileSidebarOpen(false)
-              }
-              className="text-slate-400 hover:text-white md:hidden cursor-pointer"
-              aria-label="Close sidebar"
-            >
-              <X size={18} />
-            </button>
-
-          </div>
-
-          <h2 className="text-xl font-bold text-slate-100 truncate">
-            {workspace?.name ||
-              "Notebook"}
-          </h2>
-
-          <p className="text-xs text-slate-400 mt-1 line-clamp-2">
-            {workspace?.description ||
-              "No notebook description."}
-          </p>
-
-          {/* ---------------------------------------------
-              PROGRESS
-          ---------------------------------------------- */}
-
-          <div className="mt-4 pt-3 border-t border-slate-700/50">
-
-            <div className="flex justify-between text-xs text-slate-400 mb-1">
-
-              <span className="flex items-center gap-1">
-
-                <Clock
-                  size={12}
-                  className="text-brandBlue"
-                />
-
-                Progress
-
-              </span>
-
-              <span>
-                {Number((workspace?.studied_hours ?? 0).toFixed(2))}
-                h /{" "}
-                {workspace?.target_hours ??
-                  0}
-                h ({progress}%)
-              </span>
-
-            </div>
-
-            <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
-
-              <div
-                className="bg-successGreen h-full transition-all duration-500"
-                style={{
-                  width: `${progress}%`,
-                }}
-              />
-
-            </div>
-
-          </div>
-
-        </div>
-
-        {/* =================================================
-            DOCUMENT SELECTION
-        ================================================= */}
-
-        <div className="workspace-documents flex-1 overflow-y-auto p-4 space-y-2">
-
-          <div className="flex justify-between items-center text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
-
-            <span>
-              Context Scope (
-              {selectedDocIds.length}/
-              {documents.length})
-            </span>
-
-            {documents.length > 0 && (
-              <button
-                type="button"
-                onClick={toggleSelectAll}
-                className="text-brandBlue hover:underline lowercase text-xs flex items-center gap-1 cursor-pointer"
-              >
-                <CheckCheck size={12} />
-
-                {allDocumentsSelected
-                  ? "none"
-                  : "all"}
-              </button>
+        {studyView && (
+          <div className="relative min-h-0 flex-1 overflow-y-auto">
+            {studyView.kind === "quiz" ? (
+              <QuizView key="quiz" quiz={studyView.quiz} onBack={() => setStudyView(null)} />
+            ) : (
+              <FlashcardsView key="cards" deck={studyView.deck} onBack={() => setStudyView(null)} />
             )}
-
-          </div>
-
-          {/* ---------------------------------------------
-              EMPTY DOCUMENT STATE
-          ---------------------------------------------- */}
-
-          {documents.length === 0 ? (
-
-            <div className="text-center py-8 px-4 bg-slate-900/50 border border-slate-800/80 rounded-xl">
-
-              <FileText
-                size={28}
-                className="mx-auto text-slate-600 mb-2"
-              />
-
-              <p className="text-xs text-slate-400">
-                No documents in this
-                notebook.
-              </p>
-
-              <p className="text-[11px] text-slate-600 mt-0.5">
-                Upload a PDF or TXT
-                file below.
-              </p>
-
-            </div>
-
-          ) : (
-
-            documents.map(
-              (document) => {
-
-                const isSelected =
-                  selectedDocIds.includes(
-                    document.id
-                  );
-
-                return (
-                  <div
-                    key={document.id}
-                    onClick={() =>
-                      toggleDocSelection(
-                        document.id
-                      )
-                    }
-                    className={`workspace-doc-card flex items-center justify-between p-3 rounded-xl border cursor-pointer transition select-none ${
-                      isSelected
-                        ? "bg-slate-800/90 border-brandBlue/60 text-slate-100 shadow-xs"
-                        : "bg-slate-900/40 border-slate-800 text-slate-400 hover:border-slate-700"
-                    }`}
-                  >
-
-                    <div className="flex items-center gap-2.5 truncate">
-
-                      {isSelected ? (
-                        <CheckSquare
-                          size={16}
-                          className="text-brandBlue shrink-0"
-                        />
-                      ) : (
-                        <Square
-                          size={16}
-                          className="text-slate-600 shrink-0"
-                        />
-                      )}
-
-                      <FileText
-                        size={16}
-                        className="workspace-file-icon shrink-0"
-                      />
-
-                      <span
-                        className="text-xs font-medium truncate"
-                        title={
-                          document.title
-                        }
-                      >
-                        {document.title}
-                      </span>
-
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-
-                        handleDeleteDocument(
-                          document.id
-                        );
-                      }}
-                      className="text-slate-500 hover:text-red-400 p-1 rounded-md hover:bg-slate-800 transition cursor-pointer"
-                      title="Delete document"
-                      aria-label={`Delete ${document.title}`}
-                    >
-                      <Trash2 size={14} />
-                    </button>
-
-                  </div>
-                );
-              }
-            )
-
-          )}
-
-        </div>
-
-        {/* =================================================
-            UPLOAD
-        ================================================= */}
-
-        <div className="p-4 border-t border-slate-800 bg-appGray">
-
-          <input
-            type="file"
-            ref={fileInputRef}
-            onChange={handleFileUpload}
-            className="hidden"
-            accept=".pdf,.txt,.md"
-          />
-
-          <button
-            type="button"
-            onClick={() =>
-              fileInputRef.current?.click()
-            }
-            disabled={uploading}
-            className="w-full flex items-center justify-center gap-2 bg-brandBlue hover:bg-brandBlue/80 text-white py-3 rounded-xl text-sm font-medium transition shadow-md disabled:opacity-50 cursor-pointer"
-          >
-            <UploadCloud size={18} />
-
-            <span>
-              {uploading
-                ? "Indexing..."
-                : "Upload Document"}
-            </span>
-
-          </button>
-
-        </div>
-
-      </aside>
-
-      {/* ===================================================
-          MAIN CHAT
-      =================================================== */}
-
-      <section className="workspace-main flex-1 flex flex-col h-full bg-appDark relative min-w-0">
-
-        {/* =================================================
-            TOP BAR
-        ================================================= */}
-
-        <header className="workspace-header h-16 border-b border-slate-800 flex items-center px-4 md:px-6 justify-between bg-appDark/80 backdrop-blur-xs shrink-0">
-
-          <div className="flex items-center gap-3 min-w-0">
-
-            <button
-              type="button"
-              onClick={() =>
-                setMobileSidebarOpen(true)
-              }
-              className="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 md:hidden cursor-pointer"
-              aria-label="Open sidebar"
-            >
-              <Menu size={20} />
-            </button>
-
-            <div className="truncate">
-
-              <h1 className="text-sm font-bold text-slate-200 truncate">
-                {workspace?.name ||
-                  "Workspace"}
-              </h1>
-
-              <span className="text-[11px] text-slate-500">
-                Conversation based on {selectedDocIds.length} selected {selectedFileLabel}
-              </span>
-
-            </div>
-
-          </div>
-
-          {/* ---------------------------------------------
-              STUDY TIMER
-          ---------------------------------------------- */}
-
-          <div className="flex items-center gap-3 shrink-0">
-
-            <button
-              type="button"
-              onClick={handleClearChat}
-              disabled={messages.length <= 1 || isTyping || generatingQuiz || generatingCards}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-slate-400 hover:text-slate-200 border border-slate-700 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-              title="Clear this notebook's chat history"
-            >
-              <Eraser size={14} />
-              <span className="hidden sm:inline">Clear chat</span>
-            </button>
-
-            <WorkspaceStudyTimer
-              workspaceId={workspaceId}
-              onHoursLogged={
-                fetchWorkspace
-              }
-            />
-
-          </div>
-
-        </header>
-
-        {status && (
-          <div className={`inline-status workspace-status ${status.type}`} role="status">
-            {status.message}
           </div>
         )}
 
-        {/* =================================================
-            MESSAGE FEED
-        ================================================= */}
+        {/* The chat stays mounted (just hidden) so the study timer keeps running during a quiz. */}
+        <div className={studyView ? "hidden" : "contents"}>
+        <div className="workspace-feed-scroll relative min-h-0 flex-1 overflow-y-auto">
 
-        <div className="workspace-feed flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
+          {/* PAGE HEADER */}
+          <div className="border-b border-border">
+            <div className="mx-auto w-full max-w-[860px] px-4 py-3">
+              <Link
+                href="/"
+                className="inline-flex min-h-11 items-center gap-1 rounded-[8px] font-medium text-link"
+              >
+                <ChevronLeft className="size-5 shrink-0" aria-hidden="true" />
+                All workspaces
+              </Link>
+              <div className="flex flex-wrap items-end justify-between gap-4">
+                <div className="min-w-0 flex-1 basis-64">
+                  <h1 className="text-2xl font-bold break-words">
+                    {workspace?.name || "Workspace"}
+                  </h1>
+                  {workspace && workspace.target_hours > 0 && (
+                    <>
+                      <p className="mt-2 flex justify-between gap-2 text-sm">
+                        <span className="min-w-0">
+                          {Number(workspace.studied_hours.toFixed(2))} of {workspace.target_hours} hours
+                        </span>
+                        <span className="shrink-0 font-semibold">{progress}%</span>
+                      </p>
+                      <ProgressBar
+                        className="mt-2"
+                        value={progress}
+                        tone={progress >= 100 ? "purple" : progress < 40 ? "warning" : "success"}
+                        label="Study goal"
+                      />
+                    </>
+                  )}
+                </div>
+                <WorkspaceStudyTimer workspaceId={workspaceId} onHoursLogged={fetchWorkspace} />
+              </div>
+            </div>
+          </div>
 
-          {messages.map(
-            (message, index) => {
+          {/* SCOPE BAR */}
+          <div className="border-b border-border bg-background min-[860px]:sticky min-[860px]:top-0 min-[860px]:z-10">
+            <div className="mx-auto flex w-full max-w-[860px] flex-wrap items-center justify-between gap-2 px-4 py-2">
+              <p className="min-w-0 text-sm font-medium text-muted-foreground">
+                Answering from {selectedDocIds.length} of {documents.length}{" "}
+                {documents.length === 1 ? "document" : "documents"}
+              </p>
+              <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" onClick={() => setManageOpen(true)}>
+                <FileText className="size-4 shrink-0" aria-hidden="true" />
+                Manage documents
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setClearOpen(true)}
+                disabled={messages.length === 0 || isTyping || generatingQuiz || generatingCards}
+              >
+                <Eraser className="size-4 shrink-0" aria-hidden="true" />
+                Clear chat
+              </Button>
+              </div>
+            </div>
+          </div>
 
-              const isUser =
-                message.role === "user";
+          <div className="mx-auto w-full max-w-[860px] space-y-5 px-4 py-6">
+
+            {status && (
+              <Alert
+                tone="danger"
+                action={
+                  <Button size="sm" variant="outline" onClick={() => setStatus(null)}>
+                    Dismiss
+                  </Button>
+                }
+              >
+                {status.message}
+              </Alert>
+            )}
+
+            {/* EMPTY STATES */}
+            {messages.length === 0 && !pending && !failure && !generatingQuiz && !generatingCards && (
+              <div className="py-6 text-center">
+                {documents.length === 0 ? (
+                  <>
+                    <h2 className="text-2xl font-bold">Add a document to begin</h2>
+                    <p className="mx-auto mt-2 max-w-[520px] text-muted-foreground">
+                      Answers use only your own documents and show where they came from.
+                    </p>
+                    <Button className="mt-5" disabled={uploading} onClick={pickFile}>
+                      <UploadCloud className="size-5 shrink-0" aria-hidden="true" />
+                      {uploading ? "Indexing..." : "Upload your first document"}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <h2 className="text-2xl font-bold">Ask anything about your documents</h2>
+                    <p className="mx-auto mt-2 max-w-[520px] text-muted-foreground">
+                      Answers use only the documents you have selected and show where they came from.
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* CONVERSATION */}
+            {messages.map((message, index) => {
+              if (message.role === "user") {
+                return (
+                  <div key={`user-${index}`} id={`message-${index}`} className="scroll-mt-16">
+                    <StudentMessage>{message.content}</StudentMessage>
+                  </div>
+                );
+              }
+
+              const sources = sourceItems(message.sources);
+              const isPlainAnswer = !message.quiz && !message.flashcards;
 
               return (
-                <div
-                  key={`${message.role}-${index}`}
-                  className={`workspace-message flex items-start gap-3 max-w-4xl ${
-                    isUser
-                      ? "ml-auto flex-row-reverse"
-                      : ""
-                  }`}
-                >
-
-                  {/* ---------------------------------------
-                      AVATAR
-                  ---------------------------------------- */}
-
-                  <div
-                    className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 shadow-sm ${
-                      isUser
-                        ? "bg-brandBlue text-white"
-                        : "workspace-ai-avatar text-white"
-                    }`}
+                <div key={`ai-${index}`} id={`message-${index}`} className="scroll-mt-16">
+                  <AnswerMessage
+                    sources={sources}
+                    openSource={openSource?.message === index ? openSource.index : null}
+                    onToggleSource={(sourceIndex) =>
+                      setOpenSource((current) =>
+                        current?.message === index && current.index === sourceIndex
+                          ? null
+                          : { message: index, index: sourceIndex }
+                      )
+                    }
+                    {...(isPlainAnswer
+                      ? {
+                          onCopy: () => void copyAnswer(message.content),
+                          onFlashcards: openFlashcardSetup,
+                        }
+                      : {})}
                   >
-                    {isUser ? (
-                      <User size={16} />
-                    ) : (
-                      <Bot size={16} />
-                    )}
-                  </div>
-
-                  {/* ---------------------------------------
-                      MESSAGE CONTENT
-                  ---------------------------------------- */}
-
-                  <div
-                    className={`workspace-bubble p-4 rounded-2xl text-sm leading-relaxed shadow-md min-w-0 max-w-full ${
-                      isUser
-                        ? "bg-brandBlue text-white rounded-tr-none"
-                        : "bg-appGray border border-slate-700/60 text-slate-200 rounded-tl-none"
-                    }`}
-                  >
-
                     {message.quiz ? (
-
-                      <QuizCard quiz={message.quiz} />
-
+                      <StudyEntry
+                        title={`${message.quiz.difficulty} quiz`}
+                        detail={`${message.quiz.questions.length} ${message.quiz.questions.length === 1 ? "question" : "questions"}`}
+                        action="Open quiz"
+                        onOpen={() => setStudyView({ kind: "quiz", quiz: message.quiz! })}
+                      />
                     ) : message.flashcards ? (
-
-                      <FlashcardDeck deck={message.flashcards} />
-
-                    ) : isUser ? (
-
-                      <div className="whitespace-pre-wrap break-words">
-                        {message.content}
-                      </div>
-
+                      <StudyEntry
+                        title="Flashcards"
+                        detail={`${message.flashcards.cards.length} ${message.flashcards.cards.length === 1 ? "card" : "cards"}`}
+                        action="Open flashcards"
+                        onOpen={() => setStudyView({ kind: "flashcards", deck: message.flashcards! })}
+                      />
                     ) : (
-
-                      <>
-                        <AIResponse content={message.content} />
-                        {message.sources && message.sources.length > 0 && (
-                          <div className="mt-4 border-t border-slate-600/60 pt-3 text-xs text-slate-400">
-                            <p className="mb-2 font-semibold uppercase tracking-wide text-slate-500">
-                              Sources
-                            </p>
-                            <ul className="space-y-1">
-                              {message.sources
-                                .filter((source, sourceIndex, sources) =>
-                                  sources.findIndex(
-                                    (candidate) => candidate.document_id === source.document_id
-                                  ) === sourceIndex
-                                )
-                                .map((source, sourceIndex) => (
-                                <li key={`${source.document_id}-${sourceIndex}`}>
-                                  Document {source.document_id}
-                                  {source.section ? ` - ${source.section}` : ""}
-                                  {source.page_number ? `, page ${source.page_number}` : ""}
-                                </li>
-                                ))}
-                            </ul>
-                          </div>
-                        )}
-                      </>
-
+                      <AIResponse content={message.content} />
                     )}
-
-                  </div>
-
+                  </AnswerMessage>
                 </div>
               );
-            }
-          )}
+            })}
 
-          {/* =================================================
-              TYPING INDICATOR
-          ================================================= */}
+            {pending && <WaitingCard pending={pending} onStop={stopAnswer} />}
 
-          {isTyping && (
+            {failure && (
+              <Alert
+                tone="danger"
+                action={
+                  <Button size="sm" onClick={() => void sendQuestion(failure.question)}>
+                    Try again
+                  </Button>
+                }
+              >
+                {failure.message} Your question is saved in the box below, so you do not need to retype it.
+              </Alert>
+            )}
 
-            <div className="workspace-typing flex items-start gap-3 max-w-3xl">
-
-              <div className="workspace-ai-avatar w-8 h-8 rounded-full text-white flex items-center justify-center shrink-0">
-                <Bot size={16} />
-              </div>
-
-              <div className="p-4 rounded-2xl bg-appGray border border-slate-700/60 text-slate-400 text-sm animate-pulse rounded-tl-none">
-                Searching scoped documents
-                and generating answer...
-              </div>
-
-            </div>
-
-          )}
-
-          {generatingQuiz && (
-            <div className="workspace-typing flex items-start gap-3 max-w-3xl">
-              <div className="workspace-ai-avatar w-8 h-8 rounded-full text-white flex items-center justify-center shrink-0">
-                <Bot size={16} />
-              </div>
-              <div className="p-4 rounded-2xl bg-appGray border border-slate-700/60 text-slate-400 text-sm animate-pulse rounded-tl-none">
+            {generatingQuiz && (
+              <p role="status" className="animate-pulse rounded-[18px] border border-border bg-surface p-4 text-muted-foreground">
                 Writing quiz questions from your documents. This can take a minute...
-              </div>
-            </div>
-          )}
+              </p>
+            )}
 
-          {generatingCards && (
-            <div className="workspace-typing flex items-start gap-3 max-w-3xl">
-              <div className="workspace-ai-avatar w-8 h-8 rounded-full text-white flex items-center justify-center shrink-0">
-                <Bot size={16} />
-              </div>
-              <div className="p-4 rounded-2xl bg-appGray border border-slate-700/60 text-slate-400 text-sm animate-pulse rounded-tl-none">
+            {generatingCards && (
+              <p role="status" className="animate-pulse rounded-[18px] border border-border bg-surface p-4 text-muted-foreground">
                 Writing flashcards from your documents. This can take a minute...
-              </div>
-            </div>
-          )}
+              </p>
+            )}
 
-          <div ref={chatEndRef} />
-
+            <div ref={chatEndRef} />
+          </div>
         </div>
 
         {/* =================================================
-            INPUT AREA
+            COMPOSER
         ================================================= */}
 
-        <div className="workspace-composer p-4 md:p-6 border-t border-slate-800 bg-appDark shrink-0">
+        <div className="shrink-0 border-t border-border bg-surface">
+          <div className="mx-auto w-full max-w-[860px] px-4 py-3">
 
-          {/* -----------------------------------------------
-              COLLAPSIBLE OPTIONS (answer style + setup panels)
-          ------------------------------------------------ */}
-
-          <div
-            id={optionsRegionId}
-            className="composer-options max-w-4xl mx-auto"
-            data-open={optionsOpen === true}
-            aria-hidden={optionsOpen !== true}
-            inert={optionsOpen !== true}
-          >
-          <div className="min-h-0 min-w-0 overflow-hidden px-1 -mx-1">
-
-          <div className="workspace-mode flex flex-wrap items-center gap-2 mb-3 md:px-0">
-
-            <span className="text-xs text-slate-500 uppercase tracking-wider font-semibold">
-              Answer style:
-            </span>
-
-            <div className="flex bg-slate-900 border border-slate-700 rounded-lg p-1">
-
-              <button
-                type="button"
-                onClick={() =>
-                  setMode("fast")
+            {uploadProblem && !manageOpen && (
+              <Alert
+                tone="danger"
+                className="mb-2"
+                action={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setUploadProblem(null);
+                      pickFile();
+                    }}
+                  >
+                    Try another file
+                  </Button>
                 }
-                aria-pressed={mode === "fast"}
-                title="A quicker, concise answer"
-                className={`px-3 py-1 text-xs rounded-md transition-colors cursor-pointer ${
-                  mode === "fast"
-                    ? "bg-brandBlue text-white"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
               >
-                Quick
-              </button>
+                {uploadProblem}
+              </Alert>
+            )}
 
-              <button
-                type="button"
-                onClick={() =>
-                  setMode("power")
-                }
-                aria-pressed={mode === "power"}
-                title="A more detailed explanation"
-                className={`px-3 py-1 text-xs rounded-md transition-colors cursor-pointer ${
-                  mode === "power"
-                    ? "workspace-ai-avatar text-white"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                Deep dive
-              </button>
+            {/* COLLAPSIBLE OPTIONS: documents in use, answer style, setup panels */}
+            <div
+              id={optionsRegionId}
+              className="composer-options"
+              data-open={optionsOpen === true}
+              aria-hidden={optionsOpen !== true}
+              inert={optionsOpen !== true}
+            >
+              <div className="min-h-0 min-w-0 overflow-hidden px-1 -mx-1">
+                <div className="space-y-2.5 pb-2.5">
 
+                  <div className="flex items-start gap-2">
+                    <span id={usingId} className="mt-3 shrink-0 text-sm font-semibold text-muted-foreground">
+                      Using
+                    </span>
+                    <div
+                      role="group"
+                      aria-labelledby={usingId}
+                      className="flex max-h-[108px] min-w-0 flex-1 flex-wrap gap-2 overflow-y-auto p-1.5"
+                    >
+                      {documents.length === 0 && !uploadingName && (
+                        <p className="py-2.5 text-sm text-muted-foreground">No documents yet</p>
+                      )}
+                      {documents.map((document) => (
+                        <Chip
+                          key={document.id}
+                          selected={selectedDocIds.includes(document.id)}
+                          title={document.title}
+                          onClick={() => toggleDocSelection(document.id)}
+                        >
+                          {document.title}
+                        </Chip>
+                      ))}
+                      {uploadingName && (
+                        <Chip selected={false} disabled title={uploadingName} suffix="(processing)">
+                          {uploadingName}
+                        </Chip>
+                      )}
+                      {documents.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={toggleSelectAll}
+                          className="min-h-11 rounded-full px-3 text-sm font-semibold text-link hover:bg-raised"
+                        >
+                          {allDocumentsSelected ? "Select none" : "Select all"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                    <Segmented
+                      label="Answer style"
+                      value={mode}
+                      onChange={setMode}
+                      accent={mode === "power" ? "purple" : "primary"}
+                      options={[
+                        { value: "fast", label: "Quick" },
+                        { value: "power", label: "Deep dive" },
+                      ]}
+                    />
+                    <p className="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">
+                      {mode === "power"
+                        ? "Deep dive: a fuller explanation. It takes longer."
+                        : "Quick: a short, concise answer."}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-expanded={quizOpen}
+                        onClick={() => {
+                          setQuizOpen((open) => !open);
+                          setFlashcardsOpen(false);
+                        }}
+                      >
+                        <ListChecks className="size-4 shrink-0" aria-hidden="true" />
+                        Generate quiz
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-expanded={flashcardsOpen}
+                        onClick={() => {
+                          setFlashcardsOpen((open) => !open);
+                          setQuizOpen(false);
+                        }}
+                      >
+                        <Layers className="size-4 shrink-0" aria-hidden="true" />
+                        Flashcards
+                      </Button>
+                    </div>
+                  </div>
+
+                  {quizOpen && (
+                    <QuizSetup
+                      disabled={selectedDocIds.length === 0}
+                      generating={generatingQuiz}
+                      onGenerate={handleGenerateQuiz}
+                    />
+                  )}
+
+                  {flashcardsOpen && (
+                    <FlashcardSetup
+                      disabled={selectedDocIds.length === 0}
+                      generating={generatingCards}
+                      onGenerate={handleGenerateFlashcards}
+                    />
+                  )}
+
+                </div>
+              </div>
             </div>
 
+            {/* OPTIONS TOGGLE */}
             <button
               type="button"
-              className="quiz-toggle"
-              onClick={() => { setQuizOpen((open) => !open); setFlashcardsOpen(false); }}
-              aria-expanded={quizOpen}
+              onClick={toggleOptions}
+              aria-expanded={optionsOpen === true}
+              aria-controls={optionsRegionId}
+              className="composer-options-toggle mb-1 flex min-h-11 w-full min-w-0 items-center gap-2 rounded-[12px] px-3 text-left text-sm text-muted-foreground hover:bg-raised hover:text-foreground"
             >
-              <ListChecks size={14} />
-              Generate quiz
-            </button>
-
-            <button
-              type="button"
-              className="quiz-toggle"
-              onClick={() => { setFlashcardsOpen((open) => !open); setQuizOpen(false); }}
-              aria-expanded={flashcardsOpen}
-            >
-              <Layers size={14} />
-              Flashcards
-            </button>
-
-          </div>
-
-          {quizOpen && (
-            <QuizSetup
-              disabled={selectedDocIds.length === 0}
-              generating={generatingQuiz}
-              onGenerate={handleGenerateQuiz}
-            />
-          )}
-
-          {flashcardsOpen && (
-            <FlashcardSetup
-              disabled={selectedDocIds.length === 0}
-              generating={generatingCards}
-              onGenerate={handleGenerateFlashcards}
-            />
-          )}
-
-          </div>
-          </div>
-
-          {/* -----------------------------------------------
-              OPTIONS TOGGLE
-          ------------------------------------------------ */}
-
-          <button
-            type="button"
-            onClick={toggleOptions}
-            aria-expanded={optionsOpen === true}
-            aria-controls={optionsRegionId}
-            className="composer-options-toggle flex items-center gap-2 w-full min-h-11 max-w-4xl mx-auto mb-2 px-3 rounded-lg text-left text-xs text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-brandBlue transition-colors cursor-pointer"
-          >
-            <span className="font-semibold uppercase tracking-wider text-slate-500 shrink-0">
-              Options
-            </span>
-            {optionsOpen !== true && (
-              <span className="min-w-0 flex-1 truncate">
-                {selectedDocIds.length === 0
-                  ? "No files"
-                  : `${selectedDocIds.length} ${selectedFileLabel}`}
-                {" · "}
-                {mode === "fast" ? "Quick" : "Deep dive"}
-              </span>
-            )}
-            <ChevronDown
-              size={16}
-              className={`ml-auto shrink-0 transition-transform duration-200 motion-reduce:transition-none ${
-                optionsOpen === true ? "rotate-180" : ""
-              }`}
-              aria-hidden="true"
-            />
-          </button>
-
-          {/* -----------------------------------------------
-              CHAT FORM
-          ------------------------------------------------ */}
-
-          <form
-            onSubmit={
-              handleSendMessage
-            }
-            className="relative flex items-center max-w-4xl mx-auto"
-          >
-
-            <input
-              type="text"
-              value={input}
-              onChange={(event) =>
-                setInput(
-                  event.target.value
-                )
-              }
-              placeholder={
-                generatingQuiz
-                  ? "Generating your quiz..."
-                  : generatingCards
-                    ? "Generating your flashcards..."
-                    : selectedDocIds.length === 0
-                    ? "Select documents in the sidebar to begin chatting..."
-                    : "Ask a question..."
-              }
-              disabled={
-                isTyping ||
-                generatingQuiz ||
-                generatingCards ||
-                selectedDocIds.length ===
-                  0
-              }
-              className="w-full bg-appGray border border-slate-600 rounded-full py-4 pl-6 pr-14 text-sm md:text-base text-appText placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-brandBlue shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
-            />
-
-            <button
-              type="submit"
-              disabled={
-                !input.trim() ||
-                isTyping ||
-                generatingQuiz ||
-                generatingCards ||
-                selectedDocIds.length ===
-                  0
-              }
-              className="workspace-send-button absolute right-2 w-10 h-10 rounded-full flex items-center justify-center text-white transition shadow-md disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-              aria-label="Send message"
-            >
-              <Send
-                size={18}
-                className="ml-0.5"
+              <span className="shrink-0 font-semibold uppercase tracking-wider">Options</span>
+              {optionsOpen !== true && (
+                <span className="min-w-0 flex-1 truncate">
+                  {selectedDocIds.length === 0
+                    ? "No files"
+                    : `${selectedDocIds.length} ${selectedFileLabel}`}
+                  {" · "}
+                  {mode === "fast" ? "Quick" : "Deep dive"}
+                </span>
+              )}
+              <ChevronDown
+                className={cn(
+                  "ml-auto size-4 shrink-0 transition-transform duration-200 motion-reduce:transition-none",
+                  optionsOpen === true && "rotate-180"
+                )}
+                aria-hidden="true"
               />
             </button>
 
-          </form>
-
-          {/* -----------------------------------------------
-              DISCLAIMER
-          ------------------------------------------------ */}
-
-          <div className="text-center mt-2 hidden md:block">
-
-            <span className="text-xs text-slate-500">
-              Answers prioritize your selected
-              study materials and may supplement
-              missing information when necessary.
-            </span>
+            {/* QUESTION BOX */}
+            <form onSubmit={handleSendMessage}>
+              <label htmlFor={inputId} className="mb-1.5 block text-sm font-semibold">
+                Your question
+              </label>
+              <div className="flex items-center gap-1 rounded-[14px] border border-border-strong bg-background p-1">
+                <button
+                  type="button"
+                  aria-label="Upload a document"
+                  onClick={pickFile}
+                  disabled={uploading}
+                  className="inline-flex size-12 shrink-0 items-center justify-center rounded-[12px] text-muted-foreground hover:bg-raised hover:text-foreground active:scale-[0.98]"
+                >
+                  <Paperclip className="size-5" aria-hidden="true" />
+                </button>
+                <input
+                  id={inputId}
+                  type="text"
+                  value={input}
+                  onChange={(event) => setInput(event.target.value)}
+                  placeholder={
+                    generatingQuiz
+                      ? "Generating your quiz..."
+                      : generatingCards
+                        ? "Generating your flashcards..."
+                        : selectedDocIds.length === 0
+                          ? "Choose a document to begin..."
+                          : "Ask a question..."
+                  }
+                  autoComplete="off"
+                  aria-describedby={helperId}
+                  disabled={isTyping || generatingQuiz || generatingCards || selectedDocIds.length === 0}
+                  className="h-12 min-w-0 flex-1 rounded-[10px] bg-transparent px-2 text-base placeholder:text-muted-foreground disabled:cursor-not-allowed"
+                />
+                <button
+                  type="submit"
+                  aria-label="Send question"
+                  disabled={
+                    !input.trim() ||
+                    isTyping ||
+                    generatingQuiz ||
+                    generatingCards ||
+                    selectedDocIds.length === 0
+                  }
+                  className={cn(
+                    "inline-flex size-12 shrink-0 items-center justify-center rounded-[12px] active:scale-[0.98]",
+                    input.trim() && selectedDocIds.length > 0
+                      ? cn(mode === "power" ? "bg-purple" : "bg-primary", "text-primary-foreground hover:brightness-105")
+                      : "border border-border bg-raised text-muted-foreground"
+                  )}
+                >
+                  <ArrowUp className="size-5" aria-hidden="true" />
+                </button>
+              </div>
+              <p
+                id={helperId}
+                role={selectedDocIds.length === 0 ? "status" : undefined}
+                className={cn(
+                  "mt-1.5 flex items-start gap-1.5 text-sm",
+                  selectedDocIds.length === 0 ? "text-danger" : "text-muted-foreground"
+                )}
+              >
+                {selectedDocIds.length === 0 && (
+                  <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                )}
+                <span className="min-w-0 break-words">
+                  {selectedDocIds.length === 0
+                    ? "Tick or upload at least one document before asking."
+                    : "The paperclip uploads PDF, TXT, MD or CSV files up to 10 MB. Check sources before relying on answers."}
+                </span>
+              </p>
+            </form>
 
           </div>
-
+        </div>
         </div>
 
-      </section>
+      </main>
+
+      <Dialog
+        open={manageOpen && deletingDoc === null}
+        onClose={() => setManageOpen(false)}
+        title="Documents in this workspace"
+        footer={
+          <>
+            <Button variant="outline" disabled={uploading} onClick={pickFile}>
+              <UploadCloud className="size-5 shrink-0" aria-hidden="true" />
+              {uploading ? "Indexing..." : "Upload a file"}
+            </Button>
+            <Button onClick={() => setManageOpen(false)}>Done</Button>
+          </>
+        }
+      >
+        {uploadProblem && <Alert tone="danger">{uploadProblem}</Alert>}
+        {documents.length === 0 && !uploadingName ? (
+          <p className="text-muted-foreground">
+            No documents yet. Upload a PDF, TXT, MD or CSV file up to 10 MB.
+          </p>
+        ) : (
+          <ul className="divide-y divide-border rounded-[12px] border border-border">
+            {documents.map((document) => (
+              <li key={document.id} className="flex items-center gap-2 py-2 pl-3 pr-1">
+                <FileText className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <p className="break-words font-medium">{document.title}</p>
+                  <p className="text-sm text-muted-foreground">
+                    Ready, added {new Date(document.uploaded_at).toLocaleDateString()}
+                  </p>
+                </div>
+                <IconButton
+                  tone="danger"
+                  aria-label={`Delete document ${document.title}`}
+                  onClick={() => setDeletingDoc(document)}
+                >
+                  <Trash2 className="size-[18px]" aria-hidden="true" />
+                </IconButton>
+              </li>
+            ))}
+            {uploadingName && (
+              <li className="flex items-center gap-2 py-2 pl-3 pr-3">
+                <FileText className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <p className="break-words font-medium">{uploadingName}</p>
+                  <p className="text-sm text-muted-foreground">Processing</p>
+                </div>
+              </li>
+            )}
+          </ul>
+        )}
+      </Dialog>
+
+      <Dialog
+        open={deletingDoc !== null}
+        onClose={() => {
+          if (!deleteBusy) setDeletingDoc(null);
+        }}
+        title="Delete this document?"
+        footer={
+          <>
+            <Button variant="outline" disabled={deleteBusy} onClick={() => setDeletingDoc(null)}>
+              Keep it
+            </Button>
+            <Button variant="danger" disabled={deleteBusy} onClick={() => void confirmDeleteDocument()}>
+              {deleteBusy ? "Deleting..." : "Delete document"}
+            </Button>
+          </>
+        }
+      >
+        <p className="break-words">
+          This permanently removes <span className="font-semibold">{deletingDoc?.title}</span> from this
+          workspace. It cannot be undone.
+        </p>
+      </Dialog>
+
+      <Dialog
+        open={clearOpen}
+        onClose={() => {
+          if (!clearing) setClearOpen(false);
+        }}
+        title="Clear this chat?"
+        footer={
+          <>
+            <Button variant="outline" disabled={clearing} onClick={() => setClearOpen(false)}>
+              Keep chat
+            </Button>
+            <Button variant="danger" disabled={clearing} onClick={() => void confirmClearChat()}>
+              {clearing ? "Clearing..." : "Clear chat"}
+            </Button>
+          </>
+        }
+      >
+        <p>
+          This deletes every message, quiz and flashcard set in this workspace&apos;s chat. Only one chat is kept
+          per workspace, so starting a new chat means clearing this one. It cannot be undone.
+        </p>
+      </Dialog>
 
       {/* ===================================================
           GLOBAL AI MARKDOWN STYLES
@@ -1898,6 +1816,6 @@ export default function WorkspaceChatPage({
 
       `}</style>
 
-    </main>
+    </div>
   );
 }
