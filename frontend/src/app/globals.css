@@ -298,3 +298,25 @@ h3 {
   background: var(--color-brandBlue);
   color: white;
 }
+
+/* Sign-in showcase: slide change fades and rises 8px. */
+@keyframes showcase-fadeup {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.showcase-slide {
+  animation: showcase-fadeup 0.5s ease both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .showcase-slide {
+    animation: none;
+  }
+}

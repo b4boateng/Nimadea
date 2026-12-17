@@ -4,8 +4,9 @@ import { useState, type ChangeEvent, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 
-import { AuthShell, textLink } from "@/components/nimadea/auth-shell";
+import { AuthSplit, textLink } from "@/components/nimadea/auth-shell";
 import { Alert, Button, PasswordField, TextField } from "@/components/nimadea/ui";
+import { AuthShowcase } from "@/components/studyhub/auth-showcase";
 import { apiUrl, setAuthToken } from "@/lib/api";
 import { confirmError, emailError, passwordError, splitApiErrors, usernameError } from "@/lib/validation";
 
@@ -23,8 +24,9 @@ export default function AuthPage() {
   const set = (key: Field) => (event: ChangeEvent<HTMLInputElement>) =>
     setForm((current) => ({ ...current, [key]: event.target.value }));
 
-  function switchMode() {
-    setRegistering((value) => !value);
+  function chooseMode(register: boolean) {
+    if (register === registering) return;
+    setRegistering(register);
     setErrors(EMPTY_ERRORS);
     setFormError(null);
   }
@@ -37,9 +39,9 @@ export default function AuthPage() {
     const next = registering
       ? {
           username: usernameError(form.username),
-          email: emailError(form.email, true),
-          password: passwordError(form.password),
-          confirm: confirmError(form.password, form.confirm),
+          email: emailError(form.email),
+          password: form.password ? passwordError(form.password) : "Enter a password.",
+          confirm: form.confirm ? confirmError(form.password, form.confirm) : "Confirm your password.",
         }
       : {
           username: usernameError(form.username),
@@ -49,7 +51,13 @@ export default function AuthPage() {
           confirm: null,
         };
     setErrors(next);
-    if (Object.values(next).some(Boolean)) return;
+    if (Object.values(next).some(Boolean)) {
+      const missing = registering
+        ? !form.username.trim() || !form.email.trim() || !form.password || !form.confirm
+        : !form.username.trim() || !form.password;
+      if (missing) setFormError("Please fill in all the fields.");
+      return;
+    }
 
     setBusy(true);
     try {
@@ -79,19 +87,36 @@ export default function AuthPage() {
   }
 
   return (
-    <AuthShell
-      title={registering ? "Create your account" : "Welcome back"}
-      subtitle={registering ? "Free for students. No card needed." : "Sign in to open your study workspaces."}
-      footer={
-        <>
-          {registering ? "Already have an account?" : "New to StudyHub?"}
-          <button type="button" className={textLink} onClick={switchMode}>
-            {registering ? "Sign in" : "Create an account"}
+    <AuthSplit showcase={<AuthShowcase className="min-[1024px]:flex-1" />}>
+      <div role="group" aria-label="Account" className="grid grid-cols-2 gap-1 rounded-full border border-border-strong p-1">
+        {[
+          { register: false, label: "Sign in" },
+          { register: true, label: "Create account" },
+        ].map((o) => (
+          <button
+            key={o.label}
+            type="button"
+            aria-pressed={registering === o.register}
+            onClick={() => chooseMode(o.register)}
+            className={
+              registering === o.register
+                ? "min-h-11 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground"
+                : "min-h-11 rounded-full px-4 text-sm font-semibold text-muted-foreground hover:text-foreground"
+            }
+          >
+            {o.label}
           </button>
-        </>
-      }
-    >
-      <form noValidate onSubmit={submit} className="space-y-4">
+        ))}
+      </div>
+
+      <h1 className="mt-8 break-words font-display text-3xl font-bold">
+        {registering ? "Create your account" : "Welcome back"}
+      </h1>
+      <p className="mt-2 text-muted-foreground">
+        {registering ? "Free to start. Takes under a minute." : "Sign in to continue studying."}
+      </p>
+
+      <form noValidate onSubmit={submit} className="mt-6 space-y-4">
         {formError && <Alert tone="danger">{formError}</Alert>}
 
         <TextField
@@ -104,11 +129,10 @@ export default function AuthPage() {
 
         {registering && (
           <TextField
-            label="Email address (optional)"
+            label="Email"
             type="email"
             autoComplete="email"
             placeholder="you@example.com"
-            hint="Needed if you want to reset your password later."
             value={form.email}
             onChange={set("email")}
             error={errors.email}
@@ -152,7 +176,8 @@ export default function AuthPage() {
               ? "Create account"
               : "Sign in"}
         </Button>
+        <p className="text-center text-sm text-muted-foreground">Your documents stay private to your account.</p>
       </form>
-    </AuthShell>
+    </AuthSplit>
   );
 }
