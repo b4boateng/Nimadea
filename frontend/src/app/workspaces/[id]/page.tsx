@@ -4,6 +4,7 @@ import {
   use,
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
 } from "react";
@@ -33,12 +34,15 @@ import {
   ListChecks,
   Layers,
   Eraser,
+  ChevronDown,
 } from "lucide-react";
 
 import { FlashcardDeck, FlashcardSetup, type FlashcardData } from "@/components/Flashcards";
 import { QuizCard, QuizSetup, type Difficulty, type QuizData } from "@/components/Quiz";
 import WorkspaceStudyTimer from "@/components/WorkspaceStudyTimer";
 import { authFetch, errorMessage, getAuthToken } from "@/lib/api";
+
+const OPTIONS_STORAGE_KEY = "nimadea-composer-options-open";
 
 /* =========================================================
    TYPES
@@ -196,6 +200,11 @@ export default function WorkspaceChatPage({
     useState(false);
   const [status, setStatus] = useState<{ message: string; type: "success" | "error" } | null>(null);
 
+  // Collapsible composer options. null = not known yet (render collapsed
+  // so server and client markup match); resolved after mount.
+  const [optionsOpen, setOptionsOpen] = useState<boolean | null>(null);
+  const optionsRegionId = useId();
+
   /* =======================================================
      REFS
   ======================================================= */
@@ -213,6 +222,33 @@ export default function WorkspaceChatPage({
   const showToast = useCallback((message: string, type: "success" | "error") => {
     setStatus({ message, type });
   }, []);
+
+  // Saved choice wins; otherwise open from 860px wide.
+  useEffect(() => {
+    let saved: string | null = null;
+    try {
+      saved = window.localStorage.getItem(OPTIONS_STORAGE_KEY);
+    } catch {
+      saved = null;
+    }
+    const open =
+      saved === "true" ? true
+      : saved === "false" ? false
+      : window.matchMedia("(min-width: 860px)").matches;
+    // Needs the browser, so it can only run after mount.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setOptionsOpen(open);
+  }, []);
+
+  const toggleOptions = () => {
+    const next = !optionsOpen;
+    setOptionsOpen(next);
+    try {
+      window.localStorage.setItem(OPTIONS_STORAGE_KEY, String(next));
+    } catch {
+      /* storage unavailable: the choice just won't persist */
+    }
+  };
 
   // Success messages clear themselves; errors stay until replaced.
   useEffect(() => {
@@ -1325,10 +1361,19 @@ export default function WorkspaceChatPage({
         <div className="workspace-composer p-4 md:p-6 border-t border-slate-800 bg-appDark shrink-0">
 
           {/* -----------------------------------------------
-              MODEL SELECTION
+              COLLAPSIBLE OPTIONS (answer style + setup panels)
           ------------------------------------------------ */}
 
-          <div className="workspace-mode flex items-center gap-2 mb-3 max-w-4xl mx-auto md:px-0">
+          <div
+            id={optionsRegionId}
+            className="composer-options max-w-4xl mx-auto"
+            data-open={optionsOpen === true}
+            aria-hidden={optionsOpen !== true}
+            inert={optionsOpen !== true}
+          >
+          <div className="min-h-0 min-w-0 overflow-hidden px-1 -mx-1">
+
+          <div className="workspace-mode flex flex-wrap items-center gap-2 mb-3 md:px-0">
 
             <span className="text-xs text-slate-500 uppercase tracking-wider font-semibold">
               Answer style:
@@ -1407,6 +1452,41 @@ export default function WorkspaceChatPage({
               onGenerate={handleGenerateFlashcards}
             />
           )}
+
+          </div>
+          </div>
+
+          {/* -----------------------------------------------
+              OPTIONS TOGGLE
+          ------------------------------------------------ */}
+
+          <button
+            type="button"
+            onClick={toggleOptions}
+            aria-expanded={optionsOpen === true}
+            aria-controls={optionsRegionId}
+            className="composer-options-toggle flex items-center gap-2 w-full min-h-11 max-w-4xl mx-auto mb-2 px-3 rounded-lg text-left text-xs text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-brandBlue transition-colors cursor-pointer"
+          >
+            <span className="font-semibold uppercase tracking-wider text-slate-500 shrink-0">
+              Options
+            </span>
+            {optionsOpen !== true && (
+              <span className="min-w-0 flex-1 truncate">
+                {selectedDocIds.length === 0
+                  ? "No files"
+                  : `${selectedDocIds.length} ${selectedFileLabel}`}
+                {" · "}
+                {mode === "fast" ? "Quick" : "Deep dive"}
+              </span>
+            )}
+            <ChevronDown
+              size={16}
+              className={`ml-auto shrink-0 transition-transform duration-200 motion-reduce:transition-none ${
+                optionsOpen === true ? "rotate-180" : ""
+              }`}
+              aria-hidden="true"
+            />
+          </button>
 
           {/* -----------------------------------------------
               CHAT FORM
